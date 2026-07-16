@@ -19,10 +19,10 @@ Klaus is organized around a small agentic core and a set of workers:
         email.py       # Outlook scan, priority brief, and send  [functional]
         notion.py      # read/write Notion agenda items           [functional]
         agenda.py      # combine top emails + Notion into a brief [functional]
-        web.py         # general web browsing/ordering            [planned]
-        ubereats.py    # food ordering                            [planned]
-        projects.py    # generate sites/models/code/hardware      [planned]
-        jobs.py        # automated job-application workflow        [planned]
+        web.py         # shared browser-automation foundation     [functional]
+        ubereats.py    # Uber Eats: search/menu/cart               [gated — in progress]
+        projects.py    # generate sites/models/code/APIs/hardware [functional]
+        jobs.py        # Handshake: search + prepare materials     [gated — in progress]
       discord_bot/
         bot.py         # chat interface; routes goals to the agent
     outlook_worker/    # low-level Playwright Outlook scripts the email worker wraps
@@ -39,10 +39,19 @@ The worker interface (workers/base.py): every worker exposes name, describe() (i
 - Agenda: merges top-priority emails and Notion items into one formatted daily brief.
 - Notifier: fans a message out to a Discord DM and/or a phone push via ntfy.sh.
 - Discord bot: natural-language chat interface — parses intent, runs the Outlook brief, and routes open-ended goals ("klaus do ...") through the agentic harness.
+- Web browsing: shared browser-automation foundation — open pages, extract text, click, fill forms, screenshot.  Provides the persistent Playwright context that ubereats and jobs workers reuse.
+- Project generation: generates complete project scaffolds (websites, ML models, code libraries, APIs, hardware docs) from natural-language specs via OpenAI.  Writes to `projects/<name>/`.  Fully functional.
+
+## In progress
+
+These browser workers have their read/prepare flows built but are **not complete**, and both have selectors that still require live verification (marked with `# VERIFY:` comments):
+
+- Uber Eats ordering: search restaurants, browse menus, and add to cart work.  Checkout is **gated but not complete** — on confirmation it sends a notifier alert and stops; there is no code path that places the order (reply-based confirmation is not yet implemented), so ordering cannot complete automatically.  Requires a one-time manual login in the persistent browser profile.
+- Job applications: Handshake posting search and OpenAI cover-letter preparation work.  Submission is **gated but not complete** — on confirmation it sends a notifier alert, logs a `pending_confirmation` entry, and stops; the application form is never filled or submitted (reply-based confirmation is not yet implemented).  Requires a one-time school SSO login in the persistent browser profile.
 
 ## Roadmap
 
-Planned workers are scaffolded with full interfaces and implementation blueprints (see klaus/ROADMAP.md): general web browsing/ordering, Uber Eats ordering, project generation (sites/models/code/hardware), and an automated job-application workflow. Each action that spends money or submits something is designed behind an explicit human-confirmation gate.
+Core workers (email, Notion, agenda, web, project generation) are functional; the browser-based ordering/application workers are gated and in progress (see above and klaus/ROADMAP.md).  Future work includes reply-based confirmation to complete the hard-gated actions, PDF resume parsing, and selector auto-repair.
 
 ## Tech stack
 

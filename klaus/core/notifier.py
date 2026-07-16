@@ -131,18 +131,29 @@ def notify(
     title: str,
     message: str,
     channels: list[str] | None = None,
-) -> None:
+) -> list[str]:
     """Fan-out notification to one or more channels.
+
+    Each channel is delivered independently: a failure on one channel is
+    logged and does not prevent delivery on the others.  Rather than raising,
+    this function reports which channels succeeded so callers can decide how
+    to proceed (e.g. hard-gated actions that must abort if nothing was
+    delivered).
 
     Args:
         title: Notification title / subject.
         message: Notification body.
         channels: List of channel names to deliver to.  Supported:
             ``"discord"``, ``"phone"``.  Defaults to both.
+
+    Returns:
+        The list of channel names that delivered successfully.  An empty
+        list means the notification reached no one.
     """
     if channels is None:
         channels = ["discord", "phone"]
 
+    delivered: list[str] = []
     for channel in channels:
         try:
             if channel == "discord":
@@ -153,9 +164,11 @@ def notify(
                     )
                     continue
                 send_discord_dm(owner_id, f"**{title}**\n\n{message}")
+                delivered.append(channel)
 
             elif channel == "phone":
                 send_phone_push(title, message)
+                delivered.append(channel)
 
             else:
                 log.warning("Unknown notification channel: %r", channel)
@@ -164,3 +177,5 @@ def notify(
             log.exception(
                 "Failed to send notification via %r channel.", channel
             )
+
+    return delivered

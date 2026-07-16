@@ -13,16 +13,22 @@
 | **Notion — Agenda** | `klaus/workers/notion.py` | List and add items in a Notion database. | `notion-client` SDK with `NOTION_TOKEN` from env. |
 | **Daily Agenda** | `klaus/workers/agenda.py` | Combine top emails + Notion items into a formatted daily brief. | Calls email + notion workers, formats result, optionally triggers notifier. |
 | **Discord Bot** | `klaus/discord_bot/bot.py` | Chat interface with intent parsing and agentic goal routing. | Preserves original Outlook flow; adds `klaus do <goal>` → harness. |
+| **Web Browsing** | `klaus/workers/web.py` | Shared browser-automation foundation: open pages, get text, click, fill, screenshot. | Playwright persistent context (lazy-init, configurable headless). Other browser workers reuse this context. |
+| **Project Generation** | `klaus/workers/projects.py` | Generate project scaffolds (websites, ML models, code, APIs, hardware) from specs. | OpenAI generates file tree + contents; written to `projects/<name>/`. Fully functional. |
 
 ## In Progress 🔨
 
-_No features currently in progress._
+| Feature | Module | Description | Status |
+|---------|--------|-------------|--------|
+| **Uber Eats Ordering** | `klaus/workers/ubereats.py` | Search restaurants, browse menus, add to cart. | Search / menu / add-to-cart flows are implemented but **selectors require live verification**. Checkout is **gated, not complete**: on confirmation it sends a notifier alert and stops — there is no code path that places the order (no reply-based confirmation yet), so ordering cannot complete automatically. Requires one-time manual login. |
+| **Job Applications** | `klaus/workers/jobs.py` | Search Handshake postings and prepare tailored materials via OpenAI. | Posting search and OpenAI cover-letter preparation are implemented but **selectors require live verification**. Submission is **gated, not complete**: on confirmation it sends a notifier alert, logs a `pending_confirmation` entry, and stops — the application form is never filled or submitted (no reply-based confirmation yet). Requires one-time school SSO login. |
 
 ## Planned 📋
 
-| Feature | Module | Description | Intended Approach |
-|---------|--------|-------------|-------------------|
-| **Web Browsing/Ordering** | `klaus/workers/web.py` | General web search, page reading, form filling, and ordering. | Playwright persistent context; element location by selector/label; human-confirmation gate before any checkout/payment. |
-| **Uber Eats Ordering** | `klaus/workers/ubereats.py` | Search restaurants, browse menus, add to cart, and order food. | Playwright automation of ubereats.com (no public API); requires saved login session; `confirm=True` + notifier ack before ordering. Brittle to UI changes — use a selector map. |
-| **Project Generation** | `klaus/workers/projects.py` | Draft websites, ML models, code libraries, and hardware designs. | Delegate to LLM / coding agent subprocess; write output to `projects/` workspace; never push code without explicit confirmation. |
-| **Job Applications** | `klaus/workers/jobs.py` | Search postings, prepare tailored materials, and submit applications. | Playwright automation of job sites; LLM-generated cover letters; mandatory `confirm=True` + notifier ack before submitting; log every application locally. |
+_All previously planned features have been built.  Future ideas:_
+
+| Feature | Description |
+|---------|-------------|
+| **Reply-based confirmation** | Allow the notifier to receive replies from Discord/ntfy so hard-gated actions (checkout, submit) can proceed automatically after human acknowledgement. |
+| **PDF resume parsing** | Add proper PDF text extraction for the jobs worker's `prepare_application` action. |
+| **Selector auto-repair** | Use LLM + screenshot analysis to detect and suggest selector fixes when browser workers fail. |
