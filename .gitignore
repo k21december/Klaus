@@ -1,0 +1,14 @@
+.env
+data/msal_cache.json
+__pycache__/
+*.pyc
+.venv/
+logs/
+.env
+data/browser_profile/
+__pycache__/
+*.pyc
+.venv/
+data/*.json
+.DS_Store
+__pycache__/
