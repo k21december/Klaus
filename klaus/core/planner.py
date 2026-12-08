@@ -1,0 +1,400 @@
+"""Planners that turn a goal into an ordered list of worker actions.
+
+STATUS: functional
+
+``OpenAIPlanner`` is the original LLM planner. ``DemoPlanner`` is a
+deterministic fallback used when ``OPENAI_API_KEY`` is unset (or when
+``KLAUS_PLANNER=demo``) so the console, tests, and eval script run without
+credentials. ``build_planner`` selects between them.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Protocol
+
+from klaus.core.arithmetic import ArithmeticError, evaluate
+from klaus.core.config import config
+
+log = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "gpt-4o"
+
+_SYSTEM_PROMPT = """\
+You are Klaus, an agentic personal assistant.  You plan and execute
+multi-step goals by calling tools (workers).
+
+## Available workers and their actions
+
+{tools_description}
+
+## Your task
+
+Given the user's goal and any prior step results, output a JSON array of
+steps to execute.  Each step is an object:
+
+```json
+{{
+  "worker": "<worker name>",
+  "action": "<action name>",
+  "kwargs": {{"<arg>": "<value>", ...}},
+  "reason": "one-line explanation of why this step is needed"
+}}
+```
+
+Rules:
+1. Output ONLY a valid JSON array — no markdown fences, no commentary.
+2. Use only workers and actions listed above.
+3. Order steps logically — later steps may depend on earlier results.
+4. If a previous step failed or was unavailable, adapt your plan.
+5. Do not repeat actions listed as blocked.
+6. If the goal is already satisfied by prior results, return an empty
+   array ``[]``.
+7. Keep plans short — prefer fewer, well-chosen steps.
+8. Hard-gated actions (checkout, submit_application) do not complete the
+   real-world action. Do not claim an order was placed or an application
+   was submitted.
+"""
+
+_REPLAN_USER = """\
+## Goal
+{goal}
+
+## Completed steps so far
+{history}
+
+## Blocked actions (do not use)
+{blocked}
+
+## Instruction
+Plan the remaining steps to achieve the goal.
+If the goal is fully satisfied, return an empty JSON array [].
+"""
+
+_BROWSER_HINT = re.compile(
+    r"\b(agenda|outlook|inbox|notion|uber|ubereats|handshake|restaurant|job application)\b",
+    re.IGNORECASE,
+)
+_REMEMBER = re.compile(r"\b(?:remember|note|save)\b", re.IGNORECASE)
+_RECALL = re.compile(
+    r"\b(recall|my notes|what did i (?:ask|tell|say)|what do you remember|"
+    r"tell me what you remember)\b",
+    re.IGNORECASE,
+)
+_TIME = re.compile(r"\b(time|date|clock)\b", re.IGNORECASE)
+_TEMPLATES = re.compile(r"\btemplates?\b", re.IGNORECASE)
+_ECHO = re.compile(r"\becho\b[:\s]+(.+)", re.IGNORECASE)
+_HELP = re.compile(r"\b(what can you do|capabilities|help)\b", re.IGNORECASE)
+_REMEMBER_TEXT = re.compile(
+    r"\b(?:remember|note|save)\b(?:\s+that)?\s+(.+?)"
+    r"(?:\s+and\s+then\b|\s+then\s+(?:tell|remind)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_EXPR = re.compile(r"\(?\d[\d.+\-*/() ]*\)?")
+_DATE_SUB = re.compile(r"\d{4}\s*-\s*\d{1,2}(?:\s*-\s*\d{1,2})?")
+
+
+class Planner(Protocol):
+    """Something that can propose the next worker steps for a goal."""
+
+    name: str
+
+    def status(self) -> dict[str, str]:
+        """Return a short, non-secret description of this planner."""
+
+    def plan(
+        self,
+        goal: str,
+        tools: dict[str, dict[str, str]],
+        history: list[dict[str, Any]],
+        blocked: list[tuple[str, str]],
+    ) -> list[dict[str, Any]]:
+        """Return the next steps, or an empty list when the goal is done."""
+
+
+def build_planner(model: str = DEFAULT_MODEL) -> Planner:
+    """Choose a planner from ``KLAUS_PLANNER`` and whether a key is set.
+
+    ``auto`` (the default) uses OpenAI when ``OPENAI_API_KEY`` is set and
+    the demo planner otherwise. ``demo`` forces the offline planner.
+    ``openai`` requires a key and raises ``RuntimeError`` when it is missing.
+    """
+    mode = (config.get("KLAUS_PLANNER") or "auto").strip().lower()
+    has_key = bool(config.get("OPENAI_API_KEY"))
+    if mode == "demo":
+        return DemoPlanner()
+    if mode == "openai":
+        if not has_key:
+            raise RuntimeError(
+                "KLAUS_PLANNER=openai but OPENAI_API_KEY is not set. "
+                "Add the key, or set KLAUS_PLANNER=demo to use the offline planner."
+            )
+        return OpenAIPlanner(model=model)
+    if has_key:
+        return OpenAIPlanner(model=model)
+    return DemoPlanner()
+
+
+def parse_plan(raw: str) -> list[dict[str, Any]]:
+    """Parse a planner response into a list of step dicts.
+
+    Accepts a bare JSON array, a ``{"steps": [...]}`` object, and the same
+    payloads wrapped in markdown fences. Invalid payloads return an empty list.
+    """
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+        text = text.strip()
+
+    payload: Any
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("["), text.rfind("]")
+        if start == -1 or end <= start:
+            start, end = text.find("{"), text.rfind("}")
+        if start == -1 or end <= start:
+            return []
+        try:
+            payload = json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            return []
+
+    if isinstance(payload, dict) and isinstance(payload.get("steps"), list):
+        payload = payload["steps"]
+    if not isinstance(payload, list):
+        return []
+
+    steps: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        worker = item.get("worker")
+        action = item.get("action")
+        if not isinstance(worker, str) or not isinstance(action, str):
+            continue
+        kwargs = item.get("kwargs") or {}
+        if not isinstance(kwargs, dict):
+            kwargs = {}
+        reason = item.get("reason") or ""
+        steps.append(
+            {
+                "worker": worker,
+                "action": action,
+                "kwargs": kwargs,
+                "reason": str(reason),
+            }
+        )
+    return steps
+
+
+def extract_expression(text: str) -> str | None:
+    """Return the longest safe arithmetic expression found in ``text``."""
+    cleaned = text.replace("×", "*").replace("÷", "/").replace("−", "-")
+    best: str | None = None
+    for match in _EXPR.finditer(cleaned):
+        expr = match.group(0).strip()
+        expr = re.sub(r"[\s+\-*/.]+$", "", expr).strip()
+        if expr.count("(") != expr.count(")"):
+            continue
+        if not re.search(r"\d", expr) or not re.search(r"[+\-*/]", expr):
+            continue
+        if _DATE_SUB.fullmatch(expr):
+            continue
+        try:
+            evaluate(expr)
+        except ArithmeticError:
+            continue
+        if best is None or len(expr) > len(best):
+            best = expr
+    return best
+
+
+def _succeeded(history: list[dict[str, Any]], worker: str, action: str) -> bool:
+    return any(
+        entry.get("worker") == worker
+        and entry.get("action") == action
+        and entry.get("status") == "success"
+        for entry in history
+    )
+
+
+def _step(worker: str, action: str, reason: str, **kwargs: Any) -> dict[str, Any]:
+    return {
+        "worker": worker,
+        "action": action,
+        "kwargs": kwargs,
+        "reason": reason,
+    }
+
+
+class OpenAIPlanner:
+    """Ask an OpenAI chat model for the next JSON plan."""
+
+    name = "openai"
+
+    def __init__(self, model: str = DEFAULT_MODEL) -> None:
+        self._model = model
+
+    def status(self) -> dict[str, str]:
+        return {
+            "name": self.name,
+            "model": self._model,
+            "detail": f"Planning with OpenAI {self._model}.",
+        }
+
+    def plan(
+        self,
+        goal: str,
+        tools: dict[str, dict[str, str]],
+        history: list[dict[str, Any]],
+        blocked: list[tuple[str, str]],
+    ) -> list[dict[str, Any]]:
+        key = config.get("OPENAI_API_KEY")
+        if not key:
+            raise RuntimeError(
+                "OPENAI_API_KEY is not set. Add it to the environment, "
+                "or set KLAUS_PLANNER=demo to use the offline planner."
+            )
+
+        from openai import OpenAI
+
+        client = OpenAI(api_key=key, timeout=60.0)
+        system = _SYSTEM_PROMPT.format(
+            tools_description=json.dumps(tools, indent=2)
+        )
+        user = _REPLAN_USER.format(
+            goal=goal,
+            history=json.dumps(history, indent=2, default=str) if history else "None yet.",
+            blocked=json.dumps(blocked) if blocked else "None.",
+        )
+        try:
+            response = client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                temperature=0.2,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "OpenAI planning request failed. Check OPENAI_API_KEY and "
+                f"network access, or set KLAUS_PLANNER=demo. ({exc.__class__.__name__})"
+            ) from exc
+
+        raw = response.choices[0].message.content or "[]"
+        plan = parse_plan(raw)
+        if not plan and raw.strip() not in {"[]", ""}:
+            log.error("LLM returned an unreadable plan: %s", raw[:300])
+        return plan
+
+
+class DemoPlanner:
+    """Keyword planner for the offline demo, tests, and the eval script.
+
+    It only selects workers that can run without browser sessions or API
+    keys: ``utility`` and ``projects.list_templates``. Browser and Notion
+    goals get an honest explanation instead of a doomed tool call.
+    """
+
+    name = "demo"
+
+    def status(self) -> dict[str, str]:
+        return {
+            "name": self.name,
+            "model": "",
+            "detail": (
+                "Offline demo planner. Set OPENAI_API_KEY for open-ended planning."
+            ),
+        }
+
+    def plan(
+        self,
+        goal: str,
+        tools: dict[str, dict[str, str]],
+        history: list[dict[str, Any]],
+        blocked: list[tuple[str, str]],
+    ) -> list[dict[str, Any]]:
+        blocked_set = set(blocked)
+        step = self._choose(goal, tools, history)
+        if step is None:
+            return []
+        key = (step["worker"], step["action"])
+        if key in blocked_set or key[0] not in tools:
+            return []
+        if step["action"] not in tools.get(step["worker"], {}):
+            return []
+        return [step]
+
+    def _choose(
+        self,
+        goal: str,
+        tools: dict[str, dict[str, str]],
+        history: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        if "utility" not in tools:
+            return None
+
+        if _BROWSER_HINT.search(goal):
+            if _succeeded(history, "utility", "help"):
+                return None
+            return _step(
+                "utility",
+                "help",
+                "This goal needs the OpenAI planner and configured integrations.",
+            )
+
+        if _REMEMBER.search(goal) and not _succeeded(history, "utility", "remember"):
+            match = _REMEMBER_TEXT.search(goal.strip())
+            text = match.group(1).strip(" .") if match else goal.strip()
+            return _step("utility", "remember", "Store the note locally.", text=text)
+
+        if _RECALL.search(goal) and not _succeeded(history, "utility", "recall"):
+            return _step("utility", "recall", "Read the notes stored earlier.")
+
+        expression = extract_expression(goal)
+        if expression and not _succeeded(history, "utility", "calculate"):
+            return _step(
+                "utility",
+                "calculate",
+                "Evaluate the arithmetic in the request.",
+                expression=expression,
+            )
+
+        if _TIME.search(goal) and not _succeeded(history, "utility", "now"):
+            return _step("utility", "now", "Report the current local time.")
+
+        if (
+            _TEMPLATES.search(goal)
+            and "projects" in tools
+            and not _succeeded(history, "projects", "list_templates")
+        ):
+            return _step(
+                "projects",
+                "list_templates",
+                "List the project scaffolds Klaus can generate.",
+            )
+
+        echo = _ECHO.search(goal)
+        if echo and not _succeeded(history, "utility", "echo"):
+            return _step(
+                "utility",
+                "echo",
+                "Repeat the requested text.",
+                text=echo.group(1).strip(),
+            )
+
+        needs_help = _HELP.search(goal) or not history
+        if needs_help and not _succeeded(history, "utility", "help"):
+            reason = (
+                "List what the demo planner can do."
+                if _HELP.search(goal)
+                else "No demo rule matched this goal."
+            )
+            return _step("utility", "help", reason)
+
+        return None

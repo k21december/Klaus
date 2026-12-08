@@ -1,0 +1,463 @@
+"""FastAPI application for the Klaus web console.
+
+STATUS: functional
+
+The console uses a session cookie. ``GET /api/health`` is public.
+``PUBLIC_SIGNUPS`` defaults to false, so only the owner created from
+``KLAUS_OWNER_EMAIL`` / ``KLAUS_OWNER_PASSWORD`` can sign in.
+
+When ``web/dist`` exists it is served as the single-page console.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from klaus import __version__
+from klaus.core.agent import KlausAgent
+from klaus.core.config import config
+from klaus.core.history import TaskHistory
+from klaus.core.policy import tool_allowed
+from klaus.web.auth import (
+    SESSION_COOKIE,
+    hash_password,
+    rate_limited,
+    record_failure,
+    signups_open,
+    too_many_failures,
+    verify_password,
+)
+from klaus.web.runner import execute_goal
+
+log = logging.getLogger(__name__)
+
+_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+_EMAIL = re.compile(r"^[^@\s]+@([^@\s]+\.[^@\s]+|localhost)$")
+_NO_UI = {
+    "detail": (
+        "The web console has not been built. From the repo root run "
+        "`cd web && npm install && npm run build`, or start Klaus with "
+        "`docker compose up --build`."
+    )
+}
+
+
+class Credentials(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class GoalIn(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+
+
+def _client_ip(request: Request) -> str:
+    if request.client is None:
+        return "unknown"
+    return request.client.host or "unknown"
+
+
+def _history(request: Request) -> TaskHistory:
+    history = request.app.state.history
+    if history is None:
+        raise HTTPException(status_code=503, detail="Klaus is still starting.")
+    return history
+
+
+def _agent(request: Request) -> KlausAgent:
+    agent = request.app.state.agent
+    if agent is None:
+        raise HTTPException(status_code=503, detail="Klaus is still starting.")
+    return agent
+
+
+def _user_from_request(request: Request) -> dict[str, Any]:
+    history = _history(request)
+    user = history.user_for_token(request.cookies.get(SESSION_COOKIE))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    return user
+
+
+def _policy_for(user: dict[str, Any]) -> Callable[[str, str], bool]:
+    owner = bool(user["is_owner"])
+
+    def policy(worker: str, action: str) -> bool:
+        return tool_allowed(worker, action, is_owner=owner)
+
+    return policy
+
+
+def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[dict[str, Any]]:
+    """Hide host tools from non-owner accounts. The registry itself is unchanged."""
+    presented: list[dict[str, Any]] = []
+    for row in rows:
+        actions = row.get("actions") or {}
+        if not isinstance(actions, dict):
+            actions = {}
+        allowed = {
+            name: desc
+            for name, desc in actions.items()
+            if tool_allowed(str(row["name"]), name, is_owner=bool(user["is_owner"]))
+        }
+        if actions and not allowed:
+            presented.append(
+                {
+                    **row,
+                    "status": "unavailable",
+                    "detail": (
+                        "Disabled for hosted accounts. Browser, inbox, and other "
+                        "host tools stay with the owner of this deployment."
+                    ),
+                    "actions": {},
+                }
+            )
+        else:
+            presented.append({**row, "actions": allowed or actions})
+    return presented
+
+
+def _set_session(response: Response, token: str) -> None:
+    secure = (config.get("KLAUS_COOKIE_SECURE") or "").lower() in {"1", "true", "yes"}
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=14 * 24 * 3600,
+        path="/",
+    )
+
+
+def _public_user(user: dict[str, Any]) -> dict[str, Any]:
+    return {"email": user["email"], "is_owner": bool(user["is_owner"])}
+
+
+def _check_credentials(history: TaskHistory, body: Credentials, ip: str) -> dict[str, Any]:
+    if too_many_failures(ip):
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again later.")
+    email = body.email.strip().lower()
+    if not _EMAIL.match(email):
+        raise HTTPException(status_code=422, detail="Enter a valid email address.")
+    user = history.user_by_email(email)
+    if user is None or not verify_password(body.password, str(user["password_hash"])):
+        record_failure(ip)
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    public = dict(user)
+    public.pop("password_hash", None)
+    return public
+
+
+def _bootstrap(history: TaskHistory) -> None:
+    email = (config.get("KLAUS_OWNER_EMAIL") or "").strip()
+    password = config.get("KLAUS_OWNER_PASSWORD") or ""
+    if not email or not password:
+        log.warning(
+            "KLAUS_OWNER_EMAIL and KLAUS_OWNER_PASSWORD are not both set. "
+            "The console has no account until they are."
+        )
+        return
+    if len(password) < 8:
+        log.warning("KLAUS_OWNER_PASSWORD should be at least 8 characters.")
+    if password == "change-me-now":
+        log.warning(
+            "KLAUS_OWNER_PASSWORD is still the sample value. Change it before sharing the URL."
+        )
+    history.ensure_owner(email, hash_password(password))
+    log.info("Owner account ready for %s. public_signups=%s", email, signups_open())
+
+
+def create_app(
+    agent: KlausAgent | None = None,
+    history: TaskHistory | None = None,
+) -> FastAPI:
+    """Build the ASGI app. Tests may pass their own agent."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if app.state.history is None:
+            app.state.history = TaskHistory()
+        _bootstrap(app.state.history)
+        if app.state.agent is None:
+            log.info("Registering workers.")
+            app.state.agent = KlausAgent()
+        # Playwright's sync API refuses to start on the asyncio loop.
+        await asyncio.to_thread(app.state.agent.registry.snapshot)
+        log.info("Klaus %s ready. planner=%s", __version__, app.state.agent.planner_name)
+        yield
+
+    app = FastAPI(title="Klaus", version=__version__, lifespan=lifespan)
+    app.state.agent = agent
+    app.state.history = history
+
+    origins = [
+        item.strip()
+        for item in (config.get("KLAUS_CORS_ORIGINS") or "").split(",")
+        if item.strip()
+    ]
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        current = app.state.agent
+        history_ok = app.state.history
+        configured = bool(history_ok and history_ok.has_users())
+        planner = None
+        status = "ok"
+        detail = "ready"
+        if current is None:
+            status = "starting"
+            detail = "Workers are not registered yet."
+        else:
+            try:
+                planner = current.planner_status()
+            except Exception as exc:
+                status = "degraded"
+                detail = str(exc)
+        if not configured:
+            detail = "Set KLAUS_OWNER_EMAIL and KLAUS_OWNER_PASSWORD, then restart."
+        return {
+            "status": status,
+            "version": __version__,
+            "planner": planner,
+            "auth_configured": configured,
+            "public_signups": signups_open(),
+            "detail": detail,
+        }
+
+    @app.post("/api/auth/login")
+    def login(body: Credentials, request: Request, response: Response) -> dict[str, Any]:
+        history = _history(request)
+        if not history.has_users():
+            raise HTTPException(
+                status_code=503,
+                detail="No account yet. Set KLAUS_OWNER_EMAIL and KLAUS_OWNER_PASSWORD, then restart.",
+            )
+        user = _check_credentials(history, body, _client_ip(request))
+        _set_session(response, history.create_session(user["id"]))
+        return {"ok": True, **_public_user(user)}
+
+    @app.post("/api/auth/signup")
+    def signup(body: Credentials, request: Request, response: Response) -> dict[str, Any]:
+        if not signups_open():
+            raise HTTPException(status_code=403, detail="Signups are closed on this deployment.")
+        history = _history(request)
+        email = body.email.strip().lower()
+        if not _EMAIL.match(email):
+            raise HTTPException(status_code=422, detail="Enter a valid email address.")
+        if too_many_failures(_client_ip(request)):
+            raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+        try:
+            user_id = history.create_user(email, hash_password(body.password), is_owner=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _set_session(response, history.create_session(user_id))
+        return {"ok": True, "email": email, "is_owner": False}
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request, response: Response) -> dict[str, bool]:
+        _history(request).delete_session(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(request: Request) -> dict[str, Any]:
+        return _public_user(_user_from_request(request))
+
+    @app.get("/api/workers")
+    def workers(request: Request) -> dict[str, Any]:
+        user = _user_from_request(request)
+        agent_obj = _agent(request)
+        return {
+            "planner": agent_obj.planner_status(),
+            "integrations": config.runtime_info(),
+            "workers": _present_workers(agent_obj.registry.snapshot(), user),
+        }
+
+    @app.get("/api/tasks")
+    def tasks(request: Request, limit: int = 40) -> dict[str, Any]:
+        user = _user_from_request(request)
+        return {"tasks": _history(request).list_recent(limit, user_id=user["id"])}
+
+    @app.get("/api/tasks/{task_id}")
+    def task_detail(task_id: str, request: Request) -> dict[str, Any]:
+        user = _user_from_request(request)
+        record = _history(request).get(task_id, user_id=user["id"])
+        if record is None:
+            raise HTTPException(status_code=404, detail="No task with that id.")
+        return record
+
+    @app.post("/api/tasks")
+    async def create_task(body: GoalIn, request: Request) -> dict[str, Any]:
+        user = _user_from_request(request)
+        if rate_limited(user["id"], bool(user["is_owner"])):
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit reached. Wait a minute and try again.",
+            )
+        goal = body.goal.strip()
+        if not goal:
+            raise HTTPException(status_code=422, detail="Goal is empty.")
+        return await asyncio.to_thread(
+            execute_goal,
+            _agent(request),
+            _history(request),
+            goal,
+            None,
+            user["id"],
+            _policy_for(user),
+        )
+
+    @app.websocket("/api/ws")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        history: TaskHistory = websocket.app.state.history
+        user = history.user_for_token(websocket.cookies.get(SESSION_COOKIE)) if history else None
+        if user is None:
+            await _ws_error(websocket, "Sign in required.")
+            return
+        agent_obj: KlausAgent = websocket.app.state.agent
+        planner = agent_obj.planner_status() if agent_obj is not None else {}
+        await websocket.send_json({"type": "ready", "planner": planner})
+        try:
+            while True:
+                message = await websocket.receive_json()
+                if not isinstance(message, dict) or message.get("type") != "run":
+                    await websocket.send_json(
+                        {"type": "error", "message": 'Send {"type": "run", "goal": "..."}.'}
+                    )
+                    continue
+                goal = str(message.get("goal", "")).strip()
+                if not goal or len(goal) > 4000:
+                    await websocket.send_json(
+                        {"type": "error", "message": "Goal must be 1–4000 characters."}
+                    )
+                    continue
+                if rate_limited(user["id"], bool(user["is_owner"])):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Rate limit reached. Wait a minute and try again.",
+                        }
+                    )
+                    continue
+                await _stream_goal(websocket, agent_obj, history, goal, user)
+        except WebSocketDisconnect:
+            return
+
+    if (_DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=_DIST / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False, response_model=None)
+    def root() -> FileResponse | JSONResponse:
+        return _ui_file("index.html")
+
+    @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    def spa(full_path: str) -> FileResponse | JSONResponse:
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        return _ui_file(full_path)
+
+    return app
+
+
+async def _ws_error(websocket: WebSocket, message: str) -> None:
+    await websocket.send_json({"type": "error", "message": message})
+    await websocket.close()
+
+
+async def _stream_goal(
+    websocket: WebSocket,
+    agent: KlausAgent,
+    history: TaskHistory,
+    goal: str,
+    user: dict[str, Any],
+) -> None:
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    def on_event(payload: dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, payload)
+
+    async def produce() -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                execute_goal,
+                agent,
+                history,
+                goal,
+                on_event,
+                user["id"],
+                _policy_for(user),
+            )
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    producer = asyncio.create_task(produce())
+    while True:
+        item = await queue.get()
+        if item is None:
+            break
+        await websocket.send_json({"type": "event", "event": item})
+    record = await producer
+    await websocket.send_json(
+        {
+            "type": "done",
+            "task": {
+                "id": record["id"],
+                "status": record["status"],
+                "result": record["result"],
+                "error": record["error"],
+                "latency_ms": record["latency_ms"],
+            },
+        }
+    )
+
+
+def _ui_file(relative: str) -> FileResponse | JSONResponse:
+    if not (_DIST / "index.html").is_file():
+        return JSONResponse(_NO_UI, status_code=503)
+    root = _DIST.resolve()
+    candidate = (_DIST / relative).resolve() if relative else root / "index.html"
+    if candidate.is_file() and _inside(candidate, root):
+        return FileResponse(candidate)
+    return FileResponse(root / "index.html")
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+app = create_app()

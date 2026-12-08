@@ -1,0 +1,312 @@
+"""SQLite accounts and task history for the web console.
+
+STATUS: functional
+
+One database holds users, sessions, and tasks. Every task row has a
+``user_id``. The file lives under ``KLAUS_STATE_DIR`` (default ``./state``),
+which is gitignored and is not ``data/``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from klaus.core.config import config
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _token_hash(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class TaskHistory:
+    """Append-only record of goals run through the web console."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (config.state_dir() / "tasks.db")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    is_owner INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT 'local',
+                    goal TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result TEXT,
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    latency_ms INTEGER,
+                    events_json TEXT NOT NULL
+                )
+                """
+            )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "user_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local'"
+                )
+
+    def create_user(self, email: str, password_hash: str, *, is_owner: bool = False) -> str:
+        """Insert a user. Raises ``ValueError`` if the email is taken."""
+        user_id = uuid.uuid4().hex
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO users (id, email, password_hash, is_owner, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (user_id, email.strip().lower(), password_hash, 1 if is_owner else 0, _utcnow()),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("An account with that email already exists.") from exc
+        return user_id
+
+    def ensure_owner(self, email: str, password_hash: str) -> None:
+        """Create the owner account when that email is not registered yet.
+
+        An existing account is left alone, so a password changed later is
+        not reset on every restart. The password hash is what gets stored.
+        """
+        existing = self.user_by_email(email)
+        if existing:
+            if not existing["is_owner"]:
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        "UPDATE users SET is_owner = 1 WHERE id = ?",
+                        (existing["id"],),
+                    )
+            return
+        self.create_user(email, password_hash, is_owner=True)
+
+    def has_users(self) -> bool:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+        return row is not None
+
+    def user_by_email(self, email: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, email, password_hash, is_owner FROM users WHERE email = ?",
+                (email.strip().lower(),),
+            ).fetchone()
+        return _user(row) if row else None
+
+    def user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, email, password_hash, is_owner FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        return _user(row) if row else None
+
+    def create_session(self, user_id: str) -> str:
+        """Return a new raw session token. Only its hash is stored."""
+        raw = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                (_token_hash(raw), user_id, expires),
+            )
+        return raw
+
+    def user_for_token(self, raw: str | None) -> dict[str, Any] | None:
+        """Resolve a session cookie to a public user dict, or ``None``."""
+        if not raw:
+            return None
+        now = _utcnow()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT u.id, u.email, u.password_hash, u.is_owner
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ? AND s.expires_at > ?
+                """,
+                (_token_hash(raw), now),
+            ).fetchone()
+        if row is None:
+            return None
+        user = _user(row)
+        user.pop("password_hash", None)
+        return user
+
+    def delete_session(self, raw: str | None) -> None:
+        if not raw:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(raw),))
+
+    def create(self, goal: str, user_id: str = "local") -> str:
+        """Insert a running task and return its id."""
+        task_id = uuid.uuid4().hex
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO tasks (
+                    id, user_id, goal, status, result, error, created_at, events_json
+                ) VALUES (?, ?, ?, 'running', '', NULL, ?, '[]')
+                """,
+                (task_id, user_id, goal, _utcnow()),
+            )
+        return task_id
+
+    def append_event(self, task_id: str, event: dict[str, Any]) -> None:
+        """Append one event to a task's trace."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT events_json FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                events = json.loads(row["events_json"])
+            except json.JSONDecodeError:
+                events = []
+            if not isinstance(events, list):
+                events = []
+            events.append(event)
+            conn.execute(
+                "UPDATE tasks SET events_json = ? WHERE id = ?",
+                (json.dumps(events), task_id),
+            )
+
+    def finish(
+        self,
+        task_id: str,
+        status: str,
+        result: str,
+        error: str | None,
+        latency_ms: int,
+    ) -> None:
+        """Mark a task complete."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET status = ?, result = ?, error = ?, finished_at = ?, latency_ms = ?
+                WHERE id = ?
+                """,
+                (status, result, error, _utcnow(), latency_ms, task_id),
+            )
+
+    def list_recent(self, limit: int = 40, user_id: str | None = None) -> list[dict[str, Any]]:
+        """Return recent tasks without their event traces.
+
+        When ``user_id`` is set, only that account's tasks are returned.
+        """
+        limit = max(1, min(limit, 100))
+        with self._lock, self._connect() as conn:
+            if user_id is None:
+                rows = conn.execute(
+                    """
+                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms
+                    FROM tasks
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms
+                    FROM tasks
+                    WHERE user_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (user_id, limit),
+                ).fetchall()
+        return [_summary(row) for row in rows]
+
+    def get(self, task_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        """Return one task including its events, or ``None``.
+
+        A ``user_id`` that does not own the task yields ``None``.
+        """
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if user_id is not None and row["user_id"] != user_id:
+            return None
+        item = _summary(row)
+        try:
+            events = json.loads(row["events_json"])
+        except json.JSONDecodeError:
+            events = []
+        item["events"] = events if isinstance(events, list) else []
+        return item
+
+
+def _user(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "password_hash": row["password_hash"],
+        "is_owner": bool(row["is_owner"]),
+    }
+
+
+def _summary(row: sqlite3.Row) -> dict[str, Any]:
+    result = row["result"] or ""
+    if len(result) > 500:
+        result = result[:500] + "…"
+    return {
+        "id": row["id"],
+        "goal": row["goal"],
+        "status": row["status"],
+        "result": result,
+        "error": row["error"],
+        "created_at": row["created_at"],
+        "finished_at": row["finished_at"],
+        "latency_ms": row["latency_ms"],
+    }

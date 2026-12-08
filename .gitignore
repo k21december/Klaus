@@ -13,4 +13,9 @@ data/*.json
 data/job_applications_log.json
 projects/
 .DS_Store
+state/
+web/node_modules/
+web/dist/
+.pytest_cache/
+.ruff_cache/
 __pycache__/

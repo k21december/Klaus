@@ -70,6 +70,15 @@ class Worker(ABC):
     # Helpers (concrete)
     # ------------------------------------------------------------------
 
+    def health(self) -> dict[str, str]:
+        """Return ``{"status": "ok"|"degraded"|"unavailable", "detail": ...}``.
+
+        The default is healthy. Workers that depend on credentials or a
+        browser override this. Implementations must not print secrets and
+        must not read files under ``data/``.
+        """
+        return {"status": "ok", "detail": "Ready."}
+
     def _assert_action(self, action: str) -> None:
         """Raise ``ValueError`` if *action* is not in ``describe()``."""
         if action not in self.describe():

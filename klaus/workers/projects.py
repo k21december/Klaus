@@ -249,6 +249,17 @@ class ProjectsWorker(Worker):
         """Return the worker name."""
         return "projects"
 
+    def health(self) -> dict[str, str]:
+        if config.get("OPENAI_API_KEY"):
+            return {
+                "status": "ok",
+                "detail": "list_templates is offline. generate uses OpenAI.",
+            }
+        return {
+            "status": "degraded",
+            "detail": "list_templates works offline. generate needs OPENAI_API_KEY.",
+        }
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {

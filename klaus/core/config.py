@@ -37,6 +37,17 @@ KNOWN_KEYS: list[str] = [
     "NTFY_TOPIC",
     "NOTION_TOKEN",
     "NOTION_DATABASE_ID",
+    "KLAUS_OWNER_EMAIL",
+    "KLAUS_OWNER_PASSWORD",
+    "KLAUS_PLANNER",
+    "KLAUS_HOST",
+    "KLAUS_PORT",
+    "KLAUS_STATE_DIR",
+    "KLAUS_CORS_ORIGINS",
+    "KLAUS_COOKIE_SECURE",
+    "KLAUS_RATE_LIMIT_PER_MINUTE",
+    "PUBLIC_SIGNUPS",
+    "WEB_HEADLESS",
 ]
 
 
@@ -55,6 +66,48 @@ def get(key: str, default: str | None = None) -> str | None:
         The value string, or *default*.
     """
     return os.getenv(key, default)
+
+
+def state_dir() -> Path:
+    """Return the writable directory for task history and notes.
+
+    Uses ``KLAUS_STATE_DIR`` when set, otherwise ``<project>/state``.
+    The directory is created if needed. It is gitignored and is not ``data/``.
+    """
+    raw = os.getenv("KLAUS_STATE_DIR")
+    path = Path(raw) if raw else _PROJECT_ROOT / "state"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def public_signups() -> bool:
+    """Return True when ``PUBLIC_SIGNUPS`` allows new accounts.
+
+    Default is false: Klaus is a private tool until the operator opts in.
+    """
+    return (os.getenv("PUBLIC_SIGNUPS") or "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def runtime_info() -> dict[str, bool | str]:
+    """Return non-secret flags describing which integrations are configured.
+
+    Values are booleans or the planner mode name. Secret values are never
+    included.
+    """
+    return {
+        "planner_mode": os.getenv("KLAUS_PLANNER") or "auto",
+        "openai_configured": bool(os.getenv("OPENAI_API_KEY")),
+        "discord_configured": bool(os.getenv("DISCORD_TOKEN")),
+        "notion_configured": bool(os.getenv("NOTION_TOKEN")),
+        "ntfy_configured": bool(os.getenv("NTFY_TOPIC")),
+        "public_signups": public_signups(),
+        "owner_configured": bool(os.getenv("KLAUS_OWNER_EMAIL") and os.getenv("KLAUS_OWNER_PASSWORD")),
+    }
 
 
 def require(key: str) -> str:
@@ -89,6 +142,9 @@ class _Config:
 
     get = staticmethod(get)
     require = staticmethod(require)
+    state_dir = staticmethod(state_dir)
+    runtime_info = staticmethod(runtime_info)
+    public_signups = staticmethod(public_signups)
 
     def __repr__(self) -> str:  # noqa: D401
         return "<KlausConfig>"
