@@ -19,7 +19,7 @@ jobs:
       - name: Lint
         run: ruff check klaus tests scripts
       - name: Test
-        run: pytest
+        run: python -m pytest
 
   web:
     runs-on: ubuntu-latest
