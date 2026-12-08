@@ -32,3 +32,8 @@ _All previously planned features have been built.  Future ideas:_
 | **Reply-based confirmation** | Allow the notifier to receive replies from Discord/ntfy so hard-gated actions (checkout, submit) can proceed automatically after human acknowledgement. |
 | **PDF resume parsing** | Add proper PDF text extraction for the jobs worker's `prepare_application` action. |
 | **Selector auto-repair** | Use LLM + screenshot analysis to detect and suggest selector fixes when browser workers fail. |
+| **Bring-your-own model key** | Encrypt a per-account OpenAI key. Today every account uses the server `OPENAI_API_KEY` or the demo planner. |
+| **Usage metering** | A per-account counter and a free-tier cap. A per-minute rate limit for non-owners already exists. |
+| **Onboarding** | A short setup after public signup (key, tools, example task). |
+| **OAuth** | GitHub or Google sign-in beside email and password. |
+| **Hosted browser sandbox** | Run Playwright somewhere other than the operator's machine before offering those tools to non-owners. |

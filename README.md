@@ -1,86 +1,140 @@
 # Klaus
 
-Klaus is an agentic personal assistant. You give it a natural-language goal, and a central planning loop decomposes that goal into a sequence of tool calls, executes them across a set of pluggable workers, feeds results back into context, and recovers when a step fails.
+Klaus is a personal agent. You give it a goal in plain language. A planner turns that into tool calls, workers run them, and you can watch each step.
 
-Today Klaus reads and prioritizes your Outlook inbox, sends email, builds a daily agenda from your inbox and Notion, and pushes notifications to Discord and your phone — all driven through a Discord chat interface. Its architecture is built to extend: new capabilities are added as self-registering workers that the agent can immediately plan around.
+It started as an Outlook assistant on Discord. The same workers now sit behind a web console with an owner login. The data model already has a user on every task, so opening it to other people later is a flag, not a rewrite. That flag ships **off**.
+
+Built by Krishaan Somwanshi.
 
 ## Architecture
 
-Klaus is organized around a small agentic core and a set of workers:
+```mermaid
+flowchart LR
+  discord[Discord bot]
+  console[Web console]
+  api[FastAPI]
+  agent[KlausAgent]
+  planner[Planner]
+  registry[Worker registry]
+  db[(SQLite users and tasks)]
 
-    klaus/
-      core/
-        agent.py       # the planning/execution harness (the brain)
-        registry.py    # workers self-register; the agent discovers them here
-        notifier.py    # fan-out notifications: Discord DM + phone push (ntfy.sh)
-        config.py      # centralized, secret-safe env loading
-      workers/
-        base.py        # uniform Worker interface (name / describe / run)
-        email.py       # Outlook scan, priority brief, and send  [functional]
-        notion.py      # read/write Notion agenda items           [functional]
-        agenda.py      # combine top emails + Notion into a brief [functional]
-        web.py         # shared browser-automation foundation     [functional]
-        ubereats.py    # Uber Eats: search/menu/cart               [gated — in progress]
-        projects.py    # generate sites/models/code/APIs/hardware [functional]
-        jobs.py        # Handshake: search + prepare materials     [gated — in progress]
-      discord_bot/
-        bot.py         # chat interface; routes goals to the agent
-    outlook_worker/    # low-level Playwright Outlook scripts the email worker wraps
+  discord --> agent
+  console --> api
+  api --> agent
+  api --> db
+  agent --> planner
+  agent --> registry
+  registry --> utility[utility]
+  registry --> email[email]
+  registry --> notion[notion]
+  registry --> web[web]
+  registry --> projects[projects]
+  registry --> jobs[jobs]
+  registry --> ubereats[ubereats]
+```
 
-The agentic harness (core/agent.py): KlausAgent.handle_goal(goal) builds a system prompt from every registered worker's describe() output, asks an LLM to produce an ordered plan of worker actions, then executes step by step — feeding each result back into context and re-planning on failure, bounded by a max-iteration and per-step-retry guard. Steps for not-yet-implemented workers are handled gracefully rather than crashing the run.
+| Piece | Role |
+| --- | --- |
+| `klaus/core/agent.py` | Plans, runs steps, replans on failure, streams events |
+| `klaus/core/planner.py` | OpenAI when `OPENAI_API_KEY` is set, otherwise a demo planner |
+| `klaus/core/registry.py` | Workers register themselves and report health |
+| `klaus/core/history.py` | Users, sessions, and tasks. Every task has a `user_id` |
+| `klaus/discord_bot/bot.py` | Existing Discord front end |
+| `klaus/web` | Session login and the console API |
+| `web/` | React console |
 
-The worker interface (workers/base.py): every worker exposes name, describe() (its available actions), and run(action, **kwargs). Because the interface is uniform, the agent calls any worker the same way, and adding a feature is just writing a new worker that registers itself — no changes to the core.
+Host tools (Outlook, Playwright, Notion via the server token, Uber Eats, Handshake, agenda) run for the **owner** only. Other accounts, if you turn signups on, get `utility` and `projects.list_templates`.
 
-## What works today
+Uber Eats checkout and Handshake submit still stop before placing an order or sending an application.
 
-- Email (read): scans the Outlook inbox via Playwright, scores messages against a learned priority profile + override rules, and produces a prioritized daily brief.
-- Email (send): composes and sends mail through the Outlook web UI, reusing the existing browser session.
-- Notion: lists and adds agenda items via the Notion API.
-- Agenda: merges top-priority emails and Notion items into one formatted daily brief.
-- Notifier: fans a message out to a Discord DM and/or a phone push via ntfy.sh.
-- Discord bot: natural-language chat interface — parses intent, runs the Outlook brief, and routes open-ended goals ("klaus do ...") through the agentic harness.
-- Web browsing: shared browser-automation foundation — open pages, extract text, click, fill forms, screenshot.  Provides the persistent Playwright context that ubereats and jobs workers reuse.
-- Project generation: generates complete project scaffolds (websites, ML models, code libraries, APIs, hardware docs) from natural-language specs via OpenAI.  Writes to `projects/<name>/`.  Fully functional.
+## Quickstart
 
-## In progress
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cd web && npm install && npm run build && cd ..
+cp .env.example .env
+```
 
-These browser workers have their read/prepare flows built but are **not complete**, and both have selectors that still require live verification (marked with `# VERIFY:` comments):
+Edit `.env` and set a real `KLAUS_OWNER_PASSWORD`. Then:
 
-- Uber Eats ordering: search restaurants, browse menus, and add to cart work.  Checkout is **gated but not complete** — on confirmation it sends a notifier alert and stops; there is no code path that places the order (reply-based confirmation is not yet implemented), so ordering cannot complete automatically.  Requires a one-time manual login in the persistent browser profile.
-- Job applications: Handshake posting search and OpenAI cover-letter preparation work.  Submission is **gated but not complete** — on confirmation it sends a notifier alert, logs a `pending_confirmation` entry, and stops; the application form is never filled or submitted (reply-based confirmation is not yet implemented).  Requires a one-time school SSO login in the persistent browser profile.
+```bash
+python -m klaus.web
+```
 
-## Roadmap
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with `KLAUS_OWNER_EMAIL` and that password.
 
-Core workers (email, Notion, agenda, web, project generation) are functional; the browser-based ordering/application workers are gated and in progress (see above and klaus/ROADMAP.md).  Future work includes reply-based confirmation to complete the hard-gated actions, PDF resume parsing, and selector auto-repair.
+![Sign in](docs/screenshots/login.png)
 
-## Tech stack
+![Console](docs/screenshots/console.png)
 
-Python 3.13, OpenAI (planning), Playwright (browser automation), discord.py, Notion API, ntfy.sh (phone push), MSAL, python-dotenv.
+Without `OPENAI_API_KEY`, the demo planner handles prompts like “What is 17 * 23?” and “List project templates”. With a key, the OpenAI planner can use the rest of the owner’s workers.
 
-## Getting started
+Discord, unchanged:
 
-    python -m venv .venv && source .venv/bin/activate
-    pip install -r requirements.txt
-    playwright install chromium
+```bash
+python -m klaus.discord_bot.bot
+```
 
-Create a .env in the project root with the keys Klaus needs:
+That process needs `DISCORD_TOKEN`. Intent parsing uses OpenAI when a key is present and keywords otherwise.
 
-    DISCORD_TOKEN=...
-    OPENAI_API_KEY=...
-    NTFY_TOPIC=...          # your ntfy.sh topic for phone push
-    NOTION_TOKEN=...        # optional, for the Notion worker
+One-command local run:
 
-Then run the Discord bot:
+```bash
+docker compose up --build
+```
 
-    python -m klaus.discord_bot.bot
+The sample password in Compose is `change-me-now`. Change `KLAUS_OWNER_PASSWORD` before anyone else can reach the port. State is the `klaus-state` volume.
 
-In Discord, message "klaus check my outlook" for a brief, or "klaus do <goal>" to invoke the agentic harness.
+## Deploy
 
-## Notes
+One container serves the API and the built console. Put it on any host that runs Docker, set the variables in `.env.example`, and keep `PUBLIC_SIGNUPS=false`.
 
-- Secrets live in .env and are never committed; personal data under data/ is gitignored.
-- AGENTS.md defines the safety rules any AI agent working in this repo must follow.
+Use a persistent disk mounted at `/app/state` (or set `DATABASE_URL` later — today the database is SQLite in that directory). Put TLS in front of the container. Set `KLAUS_COOKIE_SECURE=true` once the site is on HTTPS.
 
----
+Suggested env for a private URL:
 
-Built by Krishaan Somwanshi.
+- `KLAUS_OWNER_EMAIL`
+- `KLAUS_OWNER_PASSWORD` (long, not the sample)
+- `PUBLIC_SIGNUPS=false`
+- `OPENAI_API_KEY` if you want open-ended planning
+- `KLAUS_COOKIE_SECURE=true`
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+ruff check klaus tests scripts
+pytest
+python scripts/eval.py
+```
+
+`scripts/eval.py` runs a few demo-planner goals and prints success rate and latency. It does not call OpenAI.
+
+## Going public later
+
+The switch is `PUBLIC_SIGNUPS=true`. New accounts can sign up. They are rate-limited (`KLAUS_RATE_LIMIT_PER_MINUTE`, default 12) and cannot run host tools.
+
+Still to build before that is a real product for strangers:
+
+- Encrypted per-user model keys, and a free tier on the server key
+- Usage metering beyond the per-minute limit
+- An onboarding flow
+- OAuth
+- A sandbox for browser tools, so they are not the operator’s machine
+- A lawyer-reviewed privacy policy and terms
+
+Details are in `klaus/ROADMAP.md`.
+
+## Layout
+
+```
+klaus/core          planner, registry, accounts, task history
+klaus/workers       utility, email, notion, agenda, web, projects, jobs, ubereats
+klaus/discord_bot   Discord front end
+klaus/web           FastAPI console
+web/                React UI
+outlook_worker/     Playwright scripts the email worker wraps
+```
+
+Secrets stay in `.env`. Personal mailbox data under `data/` is gitignored and is not read by the web app.

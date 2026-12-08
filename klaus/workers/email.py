@@ -198,6 +198,21 @@ class EmailWorker(Worker):
         """Return the worker name."""
         return "email"
 
+    def health(self) -> dict[str, str]:
+        """Report whether an Outlook browser profile exists. Does not read it."""
+        if not _PROFILE_DIR.exists():
+            return {
+                "status": "degraded",
+                "detail": (
+                    "No Outlook browser profile yet. Run "
+                    "outlook_worker/login_outlook.py once on a machine with a display."
+                ),
+            }
+        return {
+            "status": "ok",
+            "detail": "Outlook browser profile is present. Inbox actions use Playwright.",
+        }
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {

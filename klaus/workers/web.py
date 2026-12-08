@@ -24,7 +24,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright, BrowserContext, Page, Playwright
+from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from klaus.core.config import config
 from klaus.workers.base import Worker
@@ -100,6 +100,29 @@ def _get_page() -> Page:
     if ctx.pages:
         return ctx.pages[0]
     return ctx.new_page()
+
+
+def _probe_browser() -> dict[str, str]:
+    """Check for a Chromium binary without opening a page."""
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            executable = Path(playwright.chromium.executable_path)
+        if executable.exists():
+            return {
+                "status": "ok",
+                "detail": "Playwright Chromium is installed. The first browse launches it.",
+            }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "detail": f"Playwright is not usable ({exc.__class__.__name__}).",
+        }
+    return {
+        "status": "degraded",
+        "detail": "Playwright is installed but Chromium is not. Run `playwright install chromium`.",
+    }
 
 
 def _close_context() -> None:
@@ -242,6 +265,15 @@ class WebWorker(Worker):
     def name(self) -> str:
         """Return the worker name."""
         return "web"
+
+    def health(self) -> dict[str, str]:
+        """Report whether Playwright can see a Chromium binary. Does not launch it."""
+        cached = getattr(self, "_health_cache", None)
+        if isinstance(cached, dict):
+            return cached
+        report = _probe_browser()
+        self._health_cache = report
+        return report
 
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""

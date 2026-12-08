@@ -220,6 +220,20 @@ class NotionWorker(Worker):
         """Return the worker name."""
         return "notion"
 
+    def health(self) -> dict[str, str]:
+        """Report whether Notion credentials are configured. Does not call the API."""
+        if not config.get("NOTION_TOKEN"):
+            return {
+                "status": "degraded",
+                "detail": "NOTION_TOKEN is not set. List and add will fail until it is.",
+            }
+        if not config.get("NOTION_DATABASE_ID"):
+            return {
+                "status": "degraded",
+                "detail": "NOTION_TOKEN is set. Pass database_id or set NOTION_DATABASE_ID.",
+            }
+        return {"status": "ok", "detail": "Notion token and database id are configured."}
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {

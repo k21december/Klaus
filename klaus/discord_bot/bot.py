@@ -6,33 +6,46 @@ STATUS: functional
 Preserves the original intent-parsing + Outlook brief flow and adds
 a ``klaus do <goal>`` command that routes through the agentic harness.
 
-Can be run as:
-    python -m klaus.discord_bot.bot      (new entry point)
-    python discord_bot/bot.py            (original entry point still works)
+Run it with:
+    python -m klaus.discord_bot.bot
+
+The module can be imported without DISCORD_TOKEN or OPENAI_API_KEY. Those
+are required only when the bot process actually starts, and intent parsing
+falls back to keywords when no OpenAI key is configured.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import discord
 from openai import OpenAI
 
-from klaus.core.config import config
 from klaus.core import notifier
+from klaus.core.config import config
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Clients
-# ---------------------------------------------------------------------------
-DISCORD_TOKEN = config.require("DISCORD_TOKEN")
-OPENAI_API_KEY = config.require("OPENAI_API_KEY")
-
-client_ai = OpenAI(api_key=OPENAI_API_KEY)
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_MONTHS = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -52,11 +65,16 @@ def run_outlook_brief(date: str | None = None) -> str:
     Returns:
         The script's stdout, or an error message on failure.
     """
-    cmd = ["python3", "outlook_worker/outlook_daily_brief.py"]
+    cmd = [sys.executable, "outlook_worker/outlook_daily_brief.py"]
     if date:
         cmd += ["--date", date]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        cwd=_PROJECT_ROOT,
+    )
 
     if result.returncode != 0:
         return f"Klaus tripped over Outlook:\n```{result.stderr[:1500]}```"
@@ -68,8 +86,49 @@ def run_outlook_brief(date: str | None = None) -> str:
 # AI intent parser (preserved from original)
 # ---------------------------------------------------------------------------
 
+def _ai_client() -> OpenAI | None:
+    """Return an OpenAI client when a key is configured, else ``None``."""
+    key = config.get("OPENAI_API_KEY")
+    if not key:
+        return None
+    return OpenAI(api_key=key)
+
+
+def keyword_intent(user_message: str) -> dict:
+    """Classify a message without calling an LLM.
+
+    Outlook briefs stay on the original path. Everything else, including
+    messages that start with ``do``, is an agentic goal.
+    """
+    text = user_message.strip()
+    lower = text.lower()
+    date = None
+    for month in _MONTHS:
+        idx = lower.find(month)
+        if idx == -1:
+            continue
+        tail = text[idx:].split()
+        if len(tail) > 1 and re.match(r"\d", tail[1]):
+            date = f"{tail[0]} {tail[1].strip(',.')}"
+        else:
+            date = tail[0]
+        break
+
+    outlookish = any(word in lower for word in ("outlook", "inbox")) or (
+        "email" in lower and not any(word in lower for word in ("send", "compose", "write"))
+    )
+    if outlookish and not lower.startswith("do "):
+        return {"intent": "outlook_brief", "date": date}
+    if not text:
+        return {"intent": "unknown", "date": None}
+    return {"intent": "agentic_goal", "date": None}
+
+
 def parse_intent(user_message: str) -> dict:
     """Use the LLM to classify the user's message into an intent.
+
+    Falls back to :func:`keyword_intent` when no API key is configured or
+    the request fails.
 
     Args:
         user_message: The raw user message (after stripping the "klaus" prefix).
@@ -77,6 +136,10 @@ def parse_intent(user_message: str) -> dict:
     Returns:
         A dict with keys ``intent`` and ``date``.
     """
+    client_ai = _ai_client()
+    if client_ai is None:
+        return keyword_intent(user_message)
+
     prompt = f"""
 You are an intent parser.
 
@@ -102,16 +165,19 @@ Examples:
 "do send an email to ..." -> agentic_goal
 """
 
-    response = client_ai.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.1,
-    )
-
     try:
+        response = client_ai.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1,
+        )
         return json.loads(response.choices[0].message.content or "{}")
-    except (json.JSONDecodeError, IndexError):
-        return {"intent": "unknown", "date": None}
+    except (json.JSONDecodeError, IndexError, AttributeError, OSError, RuntimeError):
+        log.warning("Intent parser failed; using keywords.")
+        return keyword_intent(user_message)
+    except Exception:
+        log.exception("Intent parser failed; using keywords.")
+        return keyword_intent(user_message)
 
 
 # ---------------------------------------------------------------------------
@@ -268,10 +334,26 @@ async def on_message(message: discord.Message) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+def main() -> None:
+    """Start the Discord bot, or exit with a clear message if it is unconfigured."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
+    token = config.get("DISCORD_TOKEN")
+    if not token:
+        raise SystemExit(
+            "DISCORD_TOKEN is not set. Add it to .env or the environment, "
+            "then run: python -m klaus.discord_bot.bot\n"
+            "The web console does not need Discord: python -m klaus.web"
+        )
+    if not config.get("OPENAI_API_KEY"):
+        log.warning(
+            "OPENAI_API_KEY is not set. Intent parsing will use keywords "
+            "and the agent will use the offline demo planner."
+        )
+    client.run(token)
 
-    client.run(DISCORD_TOKEN)
+
+if __name__ == "__main__":
+    main()

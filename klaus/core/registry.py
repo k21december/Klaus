@@ -31,6 +31,7 @@ class WorkerRegistry:
 
     def __init__(self) -> None:
         self._workers: dict[str, Worker] = {}
+        self._errors: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Registration
@@ -87,6 +88,37 @@ class WorkerRegistry:
             for name, worker in self._workers.items()
         }
 
+    def snapshot(self) -> list[dict[str, object]]:
+        """Return workers, their actions, and a health summary for the console.
+
+        Registration failures are included with status ``unavailable`` so a
+        broken import is visible instead of silently missing.
+        """
+        rows: list[dict[str, object]] = []
+        for name, worker in self._workers.items():
+            try:
+                health = worker.health()
+            except Exception as exc:  # a health probe must not take the API down
+                health = {"status": "degraded", "detail": str(exc)}
+            rows.append(
+                {
+                    "name": name,
+                    "status": str(health.get("status", "ok")),
+                    "detail": str(health.get("detail", "")),
+                    "actions": worker.describe(),
+                }
+            )
+        for module_path, error in self._errors.items():
+            rows.append(
+                {
+                    "name": module_path,
+                    "status": "unavailable",
+                    "detail": error,
+                    "actions": {},
+                }
+            )
+        return rows
+
     # ------------------------------------------------------------------
     # Auto-discovery
     # ------------------------------------------------------------------
@@ -99,6 +131,7 @@ class WorkerRegistry:
         """
         # The worker modules and the attribute name of their singleton.
         _WORKER_MODULES: list[str] = [
+            "klaus.workers.utility",
             "klaus.workers.email",
             "klaus.workers.notion",
             "klaus.workers.agenda",
@@ -121,7 +154,8 @@ class WorkerRegistry:
                     )
                     continue
                 self.register(instance)
-            except Exception:
+            except Exception as exc:
+                self._errors[module_path] = str(exc)
                 log.exception("Failed to import/register %s", module_path)
 
     # ------------------------------------------------------------------

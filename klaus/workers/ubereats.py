@@ -1,23 +1,21 @@
 """
 Uber Eats food ordering worker for Klaus.
 
-STATUS: functional — pending live-selector verification
+STATUS: partial — search, menu, and cart are implemented; checkout does not place an order
 
-Automates food ordering on Uber Eats via Playwright browser automation.
-Reuses the persistent browser context from the web worker (no second
-browser).  Assumes the user has manually logged into Uber Eats once;
-detects logged-out state and instructs manual login.
+Automates Uber Eats search, menu browsing, and add-to-cart. Selectors still
+need a live check. ``checkout`` is hard-gated and, on confirmation, only
+notifies the owner — there is no code path that places the order.
 
 Actions:
     search_restaurants — Search for nearby restaurants.
     get_menu           — Retrieve a restaurant's menu.
     add_to_cart        — Add an item to the cart.
-    checkout           — Review or place the order (HARD-GATED).
+    checkout           — Review the cart. confirm=True notifies and stops.
 
 Safety:
-    - checkout is HARD-GATED: confirm=False returns summary only.
-      confirm=True sends a notification and requires explicit human
-      acknowledgement before clicking place-order.  Aborts on timeout.
+    - checkout is HARD-GATED: confirm=False returns a summary only.
+      confirm=True sends a notification and stops. The order is not placed.
     - Never stores or logs payment information.
 """
 
@@ -25,24 +23,17 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 
-from klaus.core.config import config
+from klaus.core.coerce import coerce_bool
 from klaus.core.notifier import notify
 from klaus.workers.base import Worker
 from klaus.workers.web import (
-    _get_page,
-    _get_context,
-    _screenshot,
     _SCREENSHOT_DIR,
+    _get_page,
+    _screenshot,
 )
 
 log = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Paths
-# ---------------------------------------------------------------------------
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # ---------------------------------------------------------------------------
 # Uber Eats URLs
@@ -519,6 +510,15 @@ class UberEatsWorker(Worker):
         """Return the worker name."""
         return "ubereats"
 
+    def health(self) -> dict[str, str]:
+        return {
+            "status": "degraded",
+            "detail": (
+                "Uber Eats selectors are unverified. checkout notifies and stops; "
+                "it does not place an order. Needs a browser login."
+            ),
+        }
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {
@@ -538,11 +538,10 @@ class UberEatsWorker(Worker):
                 "Returns: confirmation string."
             ),
             "checkout": (
-                "Review or place the Uber Eats order.  "
-                "HARD-GATED: confirm=False (default) returns order summary "
-                "for review without placing the order.  confirm=True sends "
-                "a notification for human acknowledgement before placing.  "
-                "Parameters: confirm (bool, default False)."
+                "Review the Uber Eats cart. confirm=false (default) returns a "
+                "summary and does not order. confirm=true notifies the owner "
+                "and STOPS — the order is not placed. "
+                "Parameters: confirm (bool)."
             ),
         }
 
@@ -583,7 +582,7 @@ class UberEatsWorker(Worker):
             return _add_to_cart(item_id, qty)
 
         if action == "checkout":
-            confirm = bool(kwargs.get("confirm", False))
+            confirm = coerce_bool(kwargs.get("confirm", False))
             return _checkout(confirm)
 
         return f"Unhandled action: {action!r}"

@@ -1,0 +1,23 @@
+services:
+  klaus:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      KLAUS_OWNER_EMAIL: ${KLAUS_OWNER_EMAIL:-krish@localhost}
+      KLAUS_OWNER_PASSWORD: ${KLAUS_OWNER_PASSWORD:-change-me-now}
+      PUBLIC_SIGNUPS: ${PUBLIC_SIGNUPS:-false}
+      KLAUS_PLANNER: ${KLAUS_PLANNER:-auto}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_OWNER_ID: ${DISCORD_OWNER_ID:-}
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      NOTION_DATABASE_ID: ${NOTION_DATABASE_ID:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      KLAUS_HOST: 0.0.0.0
+    volumes:
+      - klaus-state:/app/state
+    restart: unless-stopped
+
+volumes:
+  klaus-state:

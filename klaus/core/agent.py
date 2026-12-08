@@ -3,257 +3,224 @@ Klaus agentic harness — the brain that plans and executes multi-step goals.
 
 STATUS: functional
 
-The ``KlausAgent`` receives a natural-language goal, uses an LLM to decompose
-it into an ordered plan of worker actions, executes each step, feeds results
-back into context, and handles failures with retry/replan logic.
+The ``KlausAgent`` receives a natural-language goal, asks a planner for an
+ordered list of worker actions, executes each step, feeds results back into
+context, and replans when a step fails. An optional callback receives
+:class:`~klaus.core.events.AgentEvent` values so the web console can stream
+progress. The Discord bot keeps calling ``handle_goal`` and using the
+returned string.
 
 Usage::
 
     from klaus.core.agent import KlausAgent
     agent = KlausAgent()
-    result = agent.handle_goal("Send me a daily brief of my top emails and agenda")
+    result = agent.handle_goal("What is 17 * 23?")
 """
 
 from __future__ import annotations
 
-import json
 import logging
-import textwrap
+import time
+from collections.abc import Callable
 from typing import Any
 
-from openai import OpenAI
-
-from klaus.core.config import config
+from klaus.core.events import AgentEvent
+from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
 from klaus.core.registry import WorkerRegistry
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-MAX_ITERATIONS: int = 10
+MAX_ITERATIONS: int = 8
 MAX_RETRIES_PER_STEP: int = 3
-DEFAULT_MODEL: str = "gpt-4o"
+_RESULT_CLIP = 4000
+_PLANNER_CLIP = 2000
 
-# ---------------------------------------------------------------------------
-# System prompt template
-# ---------------------------------------------------------------------------
-_SYSTEM_PROMPT = textwrap.dedent("""\
-    You are Klaus, an agentic personal assistant.  You plan and execute
-    multi-step goals by calling tools (workers).
-
-    ## Available workers and their actions
-
-    {tools_description}
-
-    ## Your task
-
-    Given the user's goal and any prior step results, output a JSON array of
-    steps to execute.  Each step is an object:
-
-    ```json
-    {{
-      "worker": "<worker name>",
-      "action": "<action name>",
-      "kwargs": {{"<arg>": "<value>", ...}},
-      "reason": "one-line explanation of why this step is needed"
-    }}
-    ```
-
-    Rules:
-    1. Output ONLY a valid JSON array — no markdown fences, no commentary.
-    2. Use only workers and actions listed above.
-    3. Order steps logically — later steps may depend on earlier results.
-    4. If a previous step failed or was unavailable, adapt your plan.
-    5. If the goal is already satisfied by prior results, return an empty
-       array ``[]``.
-    6. Keep plans short — prefer fewer, well-chosen steps.
-""")
-
-_REPLAN_USER = textwrap.dedent("""\
-    ## Goal
-    {goal}
-
-    ## Completed steps so far
-    {history}
-
-    ## Instruction
-    Plan the remaining steps to achieve the goal.
-    If the goal is fully satisfied, return an empty JSON array [].
-""")
+OnEvent = Callable[[AgentEvent], None]
 
 
 class KlausAgent:
-    """Agentic harness that plans and executes multi-step goals.
+    """Plan and execute multi-step goals against a worker registry.
 
     Args:
-        registry: Pre-populated ``WorkerRegistry``.  If ``None``, a new
-            registry is created and ``auto_register()`` is called.
-        model: OpenAI model name to use for planning.
+        registry: Pre-populated registry. When omitted, workers are
+            auto-registered.
+        planner: Planner to use. When omitted, :func:`build_planner` chooses
+            OpenAI or the offline demo planner from the environment.
+        model: OpenAI model name, used only when this object builds the planner.
     """
 
     def __init__(
         self,
         registry: WorkerRegistry | None = None,
+        planner: Planner | None = None,
         model: str = DEFAULT_MODEL,
     ) -> None:
-        self._model = model
-        self._client = OpenAI(api_key=config.require("OPENAI_API_KEY"))
-
         if registry is None:
             registry = WorkerRegistry()
             registry.auto_register()
         self._registry = registry
+        self._planner = planner if planner is not None else build_planner(model)
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+    @property
+    def registry(self) -> WorkerRegistry:
+        """The registry this agent executes against."""
+        return self._registry
 
-    def handle_goal(self, goal: str) -> str:
-        """Plan and execute a multi-step goal.
+    @property
+    def planner_name(self) -> str:
+        """``openai`` or ``demo``."""
+        return self._planner.name
 
-        1. Sends the goal + tool descriptions to the LLM to get a plan.
-        2. Executes each planned step via the registry.
-        3. Feeds results back into context for the next planning round.
-        4. On failure, retries the step (up to ``MAX_RETRIES_PER_STEP``),
-           then replans the remaining work.
-        5. Stops after ``MAX_ITERATIONS`` total executed steps.
+    def planner_status(self) -> dict[str, str]:
+        """Non-secret description of the active planner."""
+        return self._planner.status()
 
-        Args:
-            goal: Natural-language description of what to accomplish.
+    def handle_goal(
+        self,
+        goal: str,
+        on_event: OnEvent | None = None,
+        tool_policy: Callable[[str, str], bool] | None = None,
+    ) -> str:
+        """Plan and execute ``goal``.
 
-        Returns:
-            A consolidated string summarising all step results.
+        The planner is consulted again after the current plan finishes, and
+        immediately after a step errors or is unavailable. Actions that
+        failed are blocked so the loop cannot repeat them until the iteration
+        cap. Returns the user-facing answer.
         """
         log.info("=== New goal: %s", goal)
-
+        started = time.perf_counter()
         history: list[dict[str, Any]] = []
+        blocked: set[tuple[str, str]] = set()
         iteration = 0
+        rounds = 0
 
-        while iteration < MAX_ITERATIONS:
-            # ---- Ask the LLM to plan (or replan) -----------------------
-            plan = self._plan(goal, history)
+        self._emit(on_event, AgentEvent("planner", self._planner.status()))
 
-            if not plan:
-                log.info("LLM returned empty plan — goal satisfied.")
+        while iteration < MAX_ITERATIONS and rounds < MAX_ITERATIONS:
+            rounds += 1
+            try:
+                plan = self._planner.plan(
+                    goal,
+                    _visible_tools(self._registry.list_all(), tool_policy),
+                    _history_for_planner(history),
+                    sorted(blocked),
+                )
+            except Exception as exc:
+                log.exception("Planning failed")
+                message = str(exc)
+                self._emit(on_event, AgentEvent("error", {"message": message}))
+                self._emit_final(on_event, message, history, started)
+                return message
+
+            executable = [
+                _normalize_step(step)
+                for step in plan
+                if isinstance(step, dict)
+            ]
+            executable = [
+                step
+                for step in executable
+                if (step["worker"], step["action"]) not in blocked
+            ]
+            self._emit(
+                on_event,
+                AgentEvent(
+                    "plan",
+                    {
+                        "round": rounds,
+                        "steps": [
+                            {
+                                "worker": step["worker"],
+                                "action": step["action"],
+                                "reason": step["reason"],
+                                "kwargs": _public_kwargs(step["kwargs"]),
+                            }
+                            for step in executable
+                        ],
+                    },
+                ),
+            )
+            if not executable:
+                log.info("Planner returned no further steps.")
                 break
 
             log.info(
-                "Plan has %d step(s): %s",
-                len(plan),
-                [s.get("action") for s in plan],
+                "Plan round %d has %d step(s): %s",
+                rounds,
+                len(executable),
+                [step["action"] for step in executable],
             )
 
-            # ---- Execute each step in the plan -------------------------
-            for step in plan:
+            for step in executable:
                 if iteration >= MAX_ITERATIONS:
-                    log.warning("Reached MAX_ITERATIONS (%d). Stopping.", MAX_ITERATIONS)
-                    history.append({
-                        "step": "limit_reached",
-                        "note": f"Stopped after {MAX_ITERATIONS} iterations.",
-                    })
+                    history.append(
+                        {
+                            "step": "limit_reached",
+                            "status": "stopped",
+                            "note": f"Stopped after {MAX_ITERATIONS} steps.",
+                        }
+                    )
+                    break
+
+                if tool_policy is not None and not tool_policy(step["worker"], step["action"]):
+                    iteration += 1
+                    denied = {
+                        "worker": step["worker"],
+                        "action": step["action"],
+                        "reason": step["reason"],
+                        "status": "error",
+                        "error": "This tool is disabled for this account.",
+                    }
+                    history.append(denied)
+                    self._emit(
+                        on_event,
+                        AgentEvent("step_end", _public_result(denied, iteration)),
+                    )
+                    blocked.add((step["worker"], step["action"]))
                     break
 
                 iteration += 1
+                self._emit(
+                    on_event,
+                    AgentEvent(
+                        "step_start",
+                        {
+                            "n": iteration,
+                            "worker": step["worker"],
+                            "action": step["action"],
+                            "reason": step["reason"],
+                            "kwargs": _public_kwargs(step["kwargs"]),
+                        },
+                    ),
+                )
                 result_entry = self._execute_step(step, attempt=1)
                 history.append(result_entry)
+                self._emit(
+                    on_event,
+                    AgentEvent("step_end", _public_result(result_entry, iteration)),
+                )
 
-                # If the step was unavailable (NotImplementedError), we
-                # break out to replan without that action.
-                if result_entry.get("status") == "unavailable":
-                    log.info("Step unavailable — will replan.")
+                if result_entry.get("status") in {"unavailable", "error"}:
+                    blocked.add((step["worker"], step["action"]))
+                    log.info(
+                        "Step %s.%s ended with %s — replanning.",
+                        step["worker"],
+                        step["action"],
+                        result_entry.get("status"),
+                    )
                     break
 
-            else:
-                # All steps in this plan executed; check if we need more.
-                # Ask the LLM again — it will return [] if done.
-                continue
+        answer = _render(self._planner.name, history)
+        self._emit_final(on_event, answer, history, started)
+        return answer
 
-            # We broke out of the for-loop (unavailable / limit).
-            # The while-loop will replan on next iteration.
-            continue
-
-        # ---- Consolidate results ------------------------------------
-        return self._consolidate(goal, history)
-
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
-
-    def _plan(
-        self,
-        goal: str,
-        history: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Ask the LLM to produce an execution plan (JSON array of steps).
-
-        Args:
-            goal: The user's goal.
-            history: List of already-completed step results.
-
-        Returns:
-            A list of step dicts parsed from the LLM's JSON output.
-            Returns an empty list if the LLM signals completion.
-        """
-        tools_desc = json.dumps(self._registry.list_all(), indent=2)
-        system = _SYSTEM_PROMPT.format(tools_description=tools_desc)
-
-        history_text = (
-            json.dumps(history, indent=2, default=str) if history else "None yet."
-        )
-        user_msg = _REPLAN_USER.format(goal=goal, history=history_text)
-
-        log.debug("Planning prompt:\n%s", user_msg[:500])
-
-        response = self._client.chat.completions.create(
-            model=self._model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user_msg},
-            ],
-            temperature=0.2,
-        )
-
-        raw = response.choices[0].message.content or "[]"
-
-        # Strip markdown code fences if the model wraps them.
-        raw = raw.strip()
-        if raw.startswith("```"):
-            raw = raw.split("\n", 1)[-1]  # drop opening fence line
-        if raw.endswith("```"):
-            raw = raw.rsplit("```", 1)[0]
-        raw = raw.strip()
-
-        try:
-            plan = json.loads(raw)
-        except json.JSONDecodeError:
-            log.error("LLM returned invalid JSON plan: %s", raw[:300])
-            return []
-
-        if not isinstance(plan, list):
-            log.error("LLM plan is not a list: %s", type(plan))
-            return []
-
-        return plan
-
-    def _execute_step(
-        self,
-        step: dict[str, Any],
-        attempt: int,
-    ) -> dict[str, Any]:
-        """Execute a single planned step with retry logic.
-
-        Args:
-            step: A dict with keys ``worker``, ``action``, ``kwargs``, ``reason``.
-            attempt: Current attempt number (1-based).
-
-        Returns:
-            A result dict containing the step info and outcome.
-        """
-        worker_name = step.get("worker", "unknown")
-        action = step.get("action", "unknown")
-        kwargs = step.get("kwargs", {})
-        reason = step.get("reason", "")
+    def _execute_step(self, step: dict[str, Any], attempt: int) -> dict[str, Any]:
+        """Run one step, retrying transient failures."""
+        worker_name = step["worker"]
+        action = step["action"]
+        kwargs = step["kwargs"]
+        reason = step["reason"]
 
         log.info(
             "Step [%s.%s] (attempt %d): %s",
@@ -266,100 +233,179 @@ class KlausAgent:
         try:
             worker = self._registry.get(worker_name)
         except KeyError as exc:
-            log.error("Worker not found: %s", exc)
-            return {
-                "worker": worker_name,
-                "action": action,
-                "status": "error",
-                "error": str(exc),
-            }
+            return _error_entry(worker_name, action, reason, str(exc))
 
         try:
             result = worker.run(action, **kwargs)
-            log.info(
-                "Step [%s.%s] succeeded (%d chars).",
-                worker_name,
-                action,
-                len(result),
-            )
+            log.info("Step [%s.%s] succeeded.", worker_name, action)
             return {
                 "worker": worker_name,
                 "action": action,
+                "reason": reason,
                 "status": "success",
                 "result": result,
             }
-
         except NotImplementedError:
-            log.warning(
-                "Step [%s.%s] is not yet implemented (planned stub).",
-                worker_name,
-                action,
-            )
+            log.warning("Step [%s.%s] is not implemented.", worker_name, action)
             return {
                 "worker": worker_name,
                 "action": action,
+                "reason": reason,
                 "status": "unavailable",
                 "error": (
-                    f"Action {action!r} on worker {worker_name!r} is planned "
-                    f"but not yet implemented."
+                    f"Action {action!r} on worker {worker_name!r} is not implemented."
                 ),
             }
-
+        except (ValueError, RuntimeError) as exc:
+            log.warning("Step [%s.%s] rejected: %s", worker_name, action, exc)
+            return _error_entry(worker_name, action, reason, str(exc))
         except Exception as exc:
             log.exception(
-                "Step [%s.%s] failed (attempt %d): %s",
+                "Step [%s.%s] failed (attempt %d)",
                 worker_name,
                 action,
                 attempt,
-                exc,
+            )
+            if attempt < MAX_RETRIES_PER_STEP:
+                return self._execute_step(step, attempt + 1)
+            return _error_entry(
+                worker_name,
+                action,
+                reason,
+                f"Failed after {attempt} attempts: {exc}",
             )
 
-            if attempt < MAX_RETRIES_PER_STEP:
-                log.info("Retrying step [%s.%s]…", worker_name, action)
-                return self._execute_step(step, attempt + 1)
-
-            return {
-                "worker": worker_name,
-                "action": action,
-                "status": "error",
-                "error": f"Failed after {attempt} attempts: {exc}",
-            }
-
-    def _consolidate(
+    def _emit_final(
         self,
-        goal: str,
+        on_event: OnEvent | None,
+        answer: str,
         history: list[dict[str, Any]],
-    ) -> str:
-        """Build a human-readable summary of all executed steps.
-
-        Args:
-            goal: The original goal.
-            history: List of step result dicts.
-
-        Returns:
-            A formatted summary string.
-        """
-        lines: list[str] = [f"Goal: {goal}", ""]
-
-        for i, entry in enumerate(history, 1):
-            status = entry.get("status", "unknown")
-            worker = entry.get("worker", "?")
-            action = entry.get("action", "?")
-
-            if status == "success":
-                result_preview = str(entry.get("result", ""))[:300]
-                lines.append(f"Step {i} [{worker}.{action}]: ✓ {result_preview}")
-            elif status == "unavailable":
-                lines.append(f"Step {i} [{worker}.{action}]: ⊘ (planned, not yet implemented)")
-            elif status == "error":
-                lines.append(f"Step {i} [{worker}.{action}]: ✗ {entry.get('error', '')}")
-            else:
-                lines.append(f"Step {i}: {entry}")
-
-        lines.append("")
-        successes = sum(1 for e in history if e.get("status") == "success")
-        lines.append(
-            f"Completed {successes}/{len(history)} steps successfully."
+        started: float,
+    ) -> None:
+        successes = sum(1 for entry in history if entry.get("status") == "success")
+        counted = sum(1 for entry in history if entry.get("worker"))
+        self._emit(
+            on_event,
+            AgentEvent(
+                "final",
+                {
+                    "result": answer,
+                    "successes": successes,
+                    "total": counted,
+                    "latency_ms": int((time.perf_counter() - started) * 1000),
+                },
+            ),
         )
 
-        return "\n".join(lines)
+    @staticmethod
+    def _emit(on_event: OnEvent | None, event: AgentEvent) -> None:
+        if on_event is not None:
+            on_event(event)
+
+
+def _visible_tools(
+    tools: dict[str, dict[str, str]],
+    tool_policy: Callable[[str, str], bool] | None,
+) -> dict[str, dict[str, str]]:
+    if tool_policy is None:
+        return tools
+    visible: dict[str, dict[str, str]] = {}
+    for name, actions in tools.items():
+        kept = {action: desc for action, desc in actions.items() if tool_policy(name, action)}
+        if kept:
+            visible[name] = kept
+    return visible
+
+
+def _normalize_step(step: dict[str, Any]) -> dict[str, Any]:
+    kwargs = step.get("kwargs") or {}
+    if not isinstance(kwargs, dict):
+        kwargs = {}
+    return {
+        "worker": str(step.get("worker", "")),
+        "action": str(step.get("action", "")),
+        "kwargs": kwargs,
+        "reason": str(step.get("reason", "")),
+    }
+
+
+def _error_entry(worker: str, action: str, reason: str, error: str) -> dict[str, Any]:
+    return {
+        "worker": worker,
+        "action": action,
+        "reason": reason,
+        "status": "error",
+        "error": error,
+    }
+
+
+def _public_kwargs(kwargs: dict[str, Any]) -> dict[str, str]:
+    public: dict[str, str] = {}
+    for key, value in kwargs.items():
+        if any(token in key.lower() for token in ("password", "token", "secret", "api_key")):
+            public[key] = "***"
+            continue
+        text = str(value)
+        public[key] = text if len(text) <= 300 else text[:300] + "…"
+    return public
+
+
+def _public_result(entry: dict[str, Any], n: int) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "n": n,
+        "worker": entry.get("worker", ""),
+        "action": entry.get("action", ""),
+        "status": entry.get("status", "unknown"),
+    }
+    if entry.get("result") is not None:
+        payload["result"] = _clip(str(entry["result"]), _RESULT_CLIP)
+    if entry.get("error"):
+        payload["error"] = _clip(str(entry["error"]), 1000)
+    return payload
+
+
+def _history_for_planner(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    clipped: list[dict[str, Any]] = []
+    for entry in history:
+        item = dict(entry)
+        result = item.get("result")
+        if isinstance(result, str):
+            item["result"] = _clip(result, _PLANNER_CLIP)
+        item.pop("kwargs", None)
+        clipped.append(item)
+    return clipped
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n… ({len(text) - limit} more characters)"
+
+
+def _render(planner_name: str, history: list[dict[str, Any]]) -> str:
+    if not history:
+        if planner_name == "demo":
+            return (
+                "The demo planner did not take a step. Try “what time is it”, "
+                "“what is 17 * 23”, “list project templates”, or "
+                "“remember that …”. Set OPENAI_API_KEY for open-ended planning."
+            )
+        return "No steps were required."
+
+    parts: list[str] = []
+    for entry in history:
+        status = entry.get("status")
+        if status == "success":
+            parts.append(str(entry.get("result", "")))
+        elif status in {"error", "unavailable"}:
+            who = f"{entry.get('worker')}.{entry.get('action')}"
+            parts.append(f"{who} failed: {entry.get('error', status)}")
+        elif entry.get("step") == "limit_reached":
+            parts.append(str(entry.get("note", "Stopped at the step limit.")))
+
+    answer = "\n\n".join(part for part in parts if part)
+    counted = [entry for entry in history if entry.get("worker")]
+    if len(counted) > 1:
+        successes = sum(1 for entry in counted if entry.get("status") == "success")
+        answer += f"\n\nCompleted {successes}/{len(counted)} steps."
+    return answer

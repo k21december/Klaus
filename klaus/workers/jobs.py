@@ -1,11 +1,11 @@
 """
 Jobs worker for Klaus — automated job-application workflow on Handshake.
 
-STATUS: functional — pending live-selector verification
+STATUS: partial — search and cover-letter prep are implemented; submission does not complete
 
-Automates the job-application process on Handshake: searching for postings,
-preparing tailored application materials via OpenAI, and submitting
-applications — always with explicit human confirmation before any submission.
+Automates Handshake search and OpenAI cover-letter preparation. Selectors
+still need a live check. ``submit_application`` is hard-gated and, on
+confirmation, only notifies the owner — it does not fill or submit the form.
 
 Reuses the web worker's persistent browser context.  Handshake uses school
 SSO — assumes a one-time manual login that persists in the browser profile.
@@ -14,12 +14,11 @@ Actions:
     find_postings       — Search Handshake for matching postings.
     prepare_application — Assemble tailored cover letter and resume notes
                           via OpenAI (preparation only — never submits).
-    submit_application  — Submit an application (HARD-GATED).
+    submit_application  — Preview only. confirm=True notifies and stops.
 
 Safety:
     - submit_application is HARD-GATED: confirm=False returns a preview.
-      confirm=True sends a notification and requires explicit human
-      acknowledgement before submitting.  Aborts on timeout.
+      confirm=True sends a notification and stops. The form is never submitted.
     - Logs every application to data/job_applications_log.json.
     - Never stores or logs passwords; relies on saved browser sessions.
 """
@@ -33,14 +32,14 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from klaus.core.coerce import coerce_bool
 from klaus.core.config import config
 from klaus.core.notifier import notify
 from klaus.workers.base import Worker
 from klaus.workers.web import (
-    _get_page,
-    _get_context,
-    _screenshot,
     _SCREENSHOT_DIR,
+    _get_page,
+    _screenshot,
 )
 
 log = logging.getLogger(__name__)
@@ -465,6 +464,7 @@ def _submit_application(
         f"Position: {title}",
         f"Company: {company}",
         f"URL: {url}",
+        f"Resume: {resume_path or '(none)'}",
         "",
         "Cover Letter:",
         cover_letter[:500] + ("..." if len(cover_letter) > 500 else ""),
@@ -547,6 +547,15 @@ class JobsWorker(Worker):
         """Return the worker name."""
         return "jobs"
 
+    def health(self) -> dict[str, str]:
+        return {
+            "status": "degraded",
+            "detail": (
+                "Handshake selectors are unverified. submit_application notifies "
+                "and stops; it does not submit the form. Needs a browser login."
+            ),
+        }
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {
@@ -565,12 +574,10 @@ class JobsWorker(Worker):
                 "Returns: JSON materials dict."
             ),
             "submit_application": (
-                "Submit a job application on Handshake.  "
-                "HARD-GATED: confirm=False (default) returns a preview.  "
-                "confirm=True sends a notification for human acknowledgement "
-                "before submitting.  "
-                "Parameters: posting (dict), materials (dict), "
-                "confirm (bool, default False)."
+                "Preview a Handshake application. confirm=false (default) "
+                "returns a preview only. confirm=true notifies the owner and "
+                "STOPS — the form is not filled and nothing is submitted. "
+                "Parameters: posting (dict), materials (dict), confirm (bool)."
             ),
         }
 
@@ -615,7 +622,7 @@ class JobsWorker(Worker):
             materials = kwargs.get("materials", {})
             if not isinstance(materials, dict):
                 return "Error: 'submit_application' requires a 'materials' dict."
-            confirm = bool(kwargs.get("confirm", False))
+            confirm = coerce_bool(kwargs.get("confirm", False))
             return _submit_application(posting, materials, confirm)
 
         return f"Unhandled action: {action!r}"
