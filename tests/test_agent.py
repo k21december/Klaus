@@ -2,9 +2,12 @@
 
 from klaus.core.agent import KlausAgent
 from klaus.core.events import AgentEvent
+from klaus.core.policy import policy_for
 from klaus.core.registry import WorkerRegistry
 from klaus.workers.base import Worker
 from klaus.workers.utility import worker as utility_worker
+
+OWNER = policy_for(True)
 
 
 class _Scripted:
@@ -76,7 +79,7 @@ def test_agent_runs_plan_and_emits_events() -> None:
     )
     events: list[AgentEvent] = []
     agent = KlausAgent(registry=registry, planner=planner)
-    answer = agent.handle_goal("add", on_event=events.append)
+    answer = agent.handle_goal("add", on_event=events.append, tool_policy=OWNER)
     assert "4" in answer
     kinds = [event.type for event in events]
     assert kinds[0] == "planner"
@@ -96,7 +99,7 @@ def test_retries_transient_errors() -> None:
     planner = _Scripted(
         [[{"worker": "flaky", "action": "ping", "kwargs": {}, "reason": "try"}]]
     )
-    answer = KlausAgent(registry=registry, planner=planner).handle_goal("ping")
+    answer = KlausAgent(registry=registry, planner=planner).handle_goal("ping", tool_policy=OWNER)
     assert answer == "pong"
     assert flaky.calls == 2
 
@@ -118,7 +121,7 @@ def test_unavailable_action_is_not_retried_forever() -> None:
             ],
         ]
     )
-    answer = KlausAgent(registry=registry, planner=planner).handle_goal("do it")
+    answer = KlausAgent(registry=registry, planner=planner).handle_goal("do it", tool_policy=OWNER)
     assert "recovered" in answer
     assert "not implemented" in answer.lower() or "stub.later failed" in answer
 

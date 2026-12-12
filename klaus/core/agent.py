@@ -26,6 +26,7 @@ from typing import Any
 
 from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
+from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, policy_for
 from klaus.core.registry import WorkerRegistry
 
 log = logging.getLogger(__name__)
@@ -79,7 +80,7 @@ class KlausAgent:
         self,
         goal: str,
         on_event: OnEvent | None = None,
-        tool_policy: Callable[[str, str], bool] | None = None,
+        tool_policy: ToolPolicy | None = None,
     ) -> str:
         """Plan and execute ``goal``.
 
@@ -87,7 +88,13 @@ class KlausAgent:
         immediately after a step errors or is unavailable. Actions that
         failed are blocked so the loop cannot repeat them until the iteration
         cap. Returns the user-facing answer.
+
+        ``tool_policy`` is checked right before every step, including steps
+        from a replan. Without one the caller is treated as a non-owner
+        (default-deny); owner paths pass ``policy_for(True)`` explicitly.
         """
+        if tool_policy is None:
+            tool_policy = policy_for(False)
         log.info("=== New goal: %s", goal)
         started = time.perf_counter()
         history: list[dict[str, Any]] = []
@@ -163,15 +170,15 @@ class KlausAgent:
                     )
                     break
 
-                if tool_policy is not None and not tool_policy(step["worker"], step["action"]):
+                # The gate: no worker.run happens unless the policy says yes.
+                if not tool_policy(step["worker"], step["action"]):
                     iteration += 1
-                    denied = {
-                        "worker": step["worker"],
-                        "action": step["action"],
-                        "reason": step["reason"],
-                        "status": "error",
-                        "error": "This tool is disabled for this account.",
-                    }
+                    denied = _error_entry(
+                        step["worker"],
+                        step["action"],
+                        step["reason"],
+                        BLOCKED_MESSAGE,
+                    )
                     history.append(denied)
                     self._emit(
                         on_event,
@@ -312,10 +319,8 @@ class KlausAgent:
 
 def _visible_tools(
     tools: dict[str, dict[str, str]],
-    tool_policy: Callable[[str, str], bool] | None,
+    tool_policy: ToolPolicy,
 ) -> dict[str, dict[str, str]]:
-    if tool_policy is None:
-        return tools
     visible: dict[str, dict[str, str]] = {}
     for name, actions in tools.items():
         kept = {action: desc for action, desc in actions.items() if tool_policy(name, action)}

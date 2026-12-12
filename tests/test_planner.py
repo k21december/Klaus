@@ -76,8 +76,13 @@ def test_demo_planner_remember_then_recall() -> None:
 
 def test_demo_planner_skips_blocked_browser_goals() -> None:
     planner = DemoPlanner()
-    step = planner.plan("build my daily agenda from outlook", _tools(), [], [])
+    owner_tools = {**_tools(), "agenda": {"build_daily_agenda": "agenda"}}
+    step = planner.plan("build my daily agenda from outlook", owner_tools, [], [])
     assert step[0]["action"] == "help"
+    # A non-owner cannot see agenda: the planner names it so the agent's gate refuses it.
+    hidden = planner.plan("build my daily agenda from outlook", _tools(), [], [])
+    assert (hidden[0]["worker"], hidden[0]["action"]) == ("agenda", "build_daily_agenda")
+    assert planner.plan("check my inbox", _tools(), [], [("email", "brief")]) == []
 
 
 def test_demo_planner_explains_itself_for_unknown_goals(tmp_path, monkeypatch) -> None:

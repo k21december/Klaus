@@ -31,7 +31,7 @@ from klaus import __version__
 from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.history import TaskHistory
-from klaus.core.policy import tool_allowed
+from klaus.core.policy import policy_for, tool_allowed
 from klaus.web.auth import (
     SESSION_COOKIE,
     hash_password,
@@ -106,12 +106,7 @@ def _user_from_request(request: Request) -> dict[str, Any]:
 
 
 def _policy_for(user: dict[str, Any]) -> Callable[[str, str], bool]:
-    owner = bool(user["is_owner"])
-
-    def policy(worker: str, action: str) -> bool:
-        return tool_allowed(worker, action, is_owner=owner)
-
-    return policy
+    return policy_for(bool(user["is_owner"]))
 
 
 def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[dict[str, Any]]:

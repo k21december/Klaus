@@ -73,9 +73,18 @@ Plan the remaining steps to achieve the goal.
 If the goal is fully satisfied, return an empty JSON array [].
 """
 
-_BROWSER_HINT = re.compile(
-    r"\b(agenda|outlook|inbox|notion|uber|ubereats|handshake|restaurant|job application)\b",
-    re.IGNORECASE,
+# Goals that need a host tool, and the step that tool would take. Order
+# matters: "daily agenda from outlook" is an agenda goal.
+_HOST_HINTS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+    (re.compile(pattern, re.IGNORECASE), worker, action)
+    for pattern, worker, action in (
+        (r"\bagenda\b", "agenda", "build_daily_agenda"),
+        (r"\b(outlook|inbox|e-?mails?|mail)\b", "email", "brief"),
+        (r"\bnotion\b", "notion", "list_agenda_items"),
+        (r"\b(uber|ubereats|restaurants?)\b", "ubereats", "search_restaurants"),
+        (r"\b(handshake|job applications?|job postings?)\b", "jobs", "find_postings"),
+        (r"\bbrowse\b|https?://", "web", "open"),
+    )
 )
 _REMEMBER = re.compile(r"\b(?:remember|note|save)\b", re.IGNORECASE)
 _RECALL = re.compile(
@@ -213,6 +222,13 @@ def extract_expression(text: str) -> str | None:
     return best
 
 
+def _host_step(goal: str) -> dict[str, Any] | None:
+    for pattern, worker, action in _HOST_HINTS:
+        if pattern.search(goal):
+            return _step(worker, action, f"This goal needs the {worker} tool.")
+    return None
+
+
 def _succeeded(history: list[dict[str, Any]], worker: str, action: str) -> bool:
     return any(
         entry.get("worker") == worker
@@ -298,7 +314,10 @@ class DemoPlanner:
 
     It only selects workers that can run without browser sessions or API
     keys: ``utility`` and ``projects.list_templates``. Browser and Notion
-    goals get an honest explanation instead of a doomed tool call.
+    goals get an honest explanation instead of a doomed tool call. When the
+    account cannot see the host tool at all, the planner names it and the
+    agent's policy gate refuses it, so a non-owner gets "not available on
+    this account" instead of a generic help text.
     """
 
     name = "demo"
@@ -320,6 +339,13 @@ class DemoPlanner:
         blocked: list[tuple[str, str]],
     ) -> list[dict[str, Any]]:
         blocked_set = set(blocked)
+        host = _host_step(goal)
+        if host is not None and host["worker"] not in tools:
+            # This account cannot see the tool. Name it anyway so the agent's
+            # execution-time policy refuses it with a clear message, the same
+            # path a misbehaving LLM planner would hit.
+            key = (host["worker"], host["action"])
+            return [] if key in blocked_set else [host]
         step = self._choose(goal, tools, history)
         if step is None:
             return []
@@ -339,7 +365,7 @@ class DemoPlanner:
         if "utility" not in tools:
             return None
 
-        if _BROWSER_HINT.search(goal):
+        if _host_step(goal) is not None:
             if _succeeded(history, "utility", "help"):
                 return None
             return _step(
