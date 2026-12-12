@@ -14,6 +14,7 @@
 | **Daily Agenda** | `klaus/workers/agenda.py` | Combine top emails + Notion items into a formatted daily brief. | Calls email + notion workers, formats result, optionally triggers notifier. |
 | **Discord Bot** | `klaus/discord_bot/bot.py` | Chat interface with intent parsing and agentic goal routing. | Preserves original Outlook flow; adds `klaus do <goal>` → harness. |
 | **Web Browsing** | `klaus/workers/web.py` | Shared browser-automation foundation: open pages, get text, click, fill, screenshot. | Playwright persistent context (lazy-init, configurable headless). Other browser workers reuse this context. |
+| **Public-signup gate** | `klaus/core/policy.py`, `klaus/web/` | `PUBLIC_SIGNUPS` opens signup; non-owners get only `utility.*` and `projects.list_templates`. | Policy checked in `KlausAgent` before every step (default-deny); per-user goal limit and per-IP signup/login limits; `DISCORD_OWNER_ID` gate. |
 | **Project Generation** | `klaus/workers/projects.py` | Generate project scaffolds (websites, ML models, code, APIs, hardware) from specs. | OpenAI generates file tree + contents; written to `projects/<name>/`. Fully functional. |
 
 ## In Progress 🔨
@@ -33,6 +34,7 @@ _All previously planned features have been built.  Future ideas:_
 | **PDF resume parsing** | Add proper PDF text extraction for the jobs worker's `prepare_application` action. |
 | **Selector auto-repair** | Use LLM + screenshot analysis to detect and suggest selector fixes when browser workers fail. |
 | **Bring-your-own model key** | Encrypt a per-account OpenAI key. Today every account uses the server `OPENAI_API_KEY` or the demo planner. |
+| **Shared rate limits** | Move the in-memory limit counters to Redis before running more than one replica. |
 | **Usage metering** | A per-account counter and a free-tier cap. A per-minute rate limit for non-owners already exists. |
 | **Onboarding** | A short setup after public signup (key, tools, example task). |
 | **OAuth** | GitHub or Google sign-in beside email and password. |

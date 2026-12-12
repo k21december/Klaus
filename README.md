@@ -119,6 +119,14 @@ bash scripts/check_console.sh
 
 It creates `.venv` if missing, then runs ruff, pytest, the eval, `npm ci` + `tsc --noEmit` + `npm run build` in `web/`, and `scripts/smoke.py`. The smoke script starts the real server (`python -m klaus.web`) on a free port with the demo planner and a temp state dir, logs in over HTTP, drives the real WebSocket to `17 * 23 = 391`, sends bad JSON, drops a socket mid-goal, and checks `GET /` serves the built console. Nothing talks to OpenAI or Discord.
 
+For the public-signup gate specifically:
+
+```bash
+bash scripts/check_gating.sh
+```
+
+It runs ruff, `tests/test_gating.py` with the account/API/Discord tests, the full suite, then `scripts/smoke.py --public`: a real server with `PUBLIC_SIGNUPS=true`, a fresh signup over HTTP, "check my email" over the WebSocket (must be refused, and the server log must show no email step), then `17 * 23 = 391` on the same socket.
+
 ## Console streaming design
 
 The full event list lives in one place, the docstring at the top of `klaus/core/events.py`. `web/src/types.ts` has the same list as a TypeScript union (`ServerMessage`), so the compiler flags a renamed field in the UI.
@@ -135,7 +143,40 @@ Why it is built this way:
 
 ## Going public later
 
-The switch is `PUBLIC_SIGNUPS=true`. New accounts can sign up. They are rate-limited (`KLAUS_RATE_LIMIT_PER_MINUTE`, default 12) and cannot run host tools.
+The switch is one variable: `PUBLIC_SIGNUPS=true` (also `1`, `yes`, `on`). Anything else, including unset, `False`, `0` or an empty string, means closed. It is parsed with the same `coerce_bool` the workers use, so `"false"` can never be read as true.
+
+**What the flag changes**
+
+- `POST /api/auth/signup` stops returning 403 and creates accounts. `/api/health` reports `public_signups: true`.
+- Signup checks the email format and a 12-character minimum password (422 otherwise). A taken email gets 409 with the same message whatever password was sent. The `KLAUS_OWNER_EMAIL` address is reserved and gets the same 409, even before the owner row exists.
+- One IP can create at most 5 accounts an hour (429 with `Retry-After`).
+
+**What it does not change**
+
+- New accounts are never owners. The only owner is the `KLAUS_OWNER_EMAIL` account that `ensure_owner` creates at startup. If a non-owner already holds that email, it is *not* promoted; startup logs an error and the operator fixes it by hand. Otherwise anyone who signed up first with that address would get the inbox on the next restart.
+- The tool policy (`klaus/core/policy.py`) is the same with the flag on or off. Non-owners get an explicit allow-list: `utility.*` and `projects.list_templates`. Every other worker, every unknown worker, and any name with different case or spacing is denied.
+- The goal rate limit (`KLAUS_RATE_LIMIT_PER_MINUTE`, default 12) applies to every non-owner on both REST (429 + `Retry-After`) and the WebSocket (an `error` event). The owner is never limited. Login failures lock an IP out after 20 in 10 minutes.
+- Session cookies are always `HttpOnly` and `SameSite=Lax`, and `Secure` when `KLAUS_COOKIE_SECURE=true` (set that behind HTTPS). Logout deletes the session row, so a copied cookie stops working too.
+
+**Why policy lives at execution, not in the planner**
+
+The planner is an LLM. Hiding host tools from its tool list is a hint, not a control: a prompt injection, a bug, or a different planner can still return `{"worker": "email", "action": "send"}`. So `KlausAgent.handle_goal` checks the policy right before each step calls `worker.run`, on the first plan and on every replan. A refused step becomes a `tool_result` with "not available on this account", is added to the blocked set so a replan cannot offer it again, and no worker code runs. `tests/test_gating.py` injects exactly that hostile plan and asserts with a spy that `run` is never called.
+
+The agent is default-deny: with no `tool_policy`, the caller is treated as a non-owner. Only two paths pass an owner policy: the web console for the owner session, and Discord for `DISCORD_OWNER_ID`. Forgetting to pass a policy fails closed.
+
+The demo planner, when an account cannot see the host tool a goal needs ("check my email"), names that tool anyway. The gate then refuses it, so a stranger gets a clear "not available on this account" instead of a generic help text, and the smoke test exercises the real gate on a live server.
+
+`/api/workers` shows host tools as locked for non-owners. That is display only; the gate is what enforces it.
+
+**Discord**
+
+`DISCORD_OWNER_ID` is compared exactly to the message author's id. Unset means nobody on Discord is the owner. Non-owners get a one-line refusal for Outlook briefs (no script run, no email worker, no phone notification) and the same non-owner policy for agentic goals. Their notes are stored per Discord id, not in the owner's file.
+
+**Known limits**
+
+- Rate-limit counters are in memory: they reset on restart and each process keeps its own. Move them to Redis before running more than one replica.
+- Limits key on the socket peer address. Behind a reverse proxy every user shares the proxy's IP, so run uvicorn with `--proxy-headers` and `--forwarded-allow-ips` set to the proxy.
+- Changing `KLAUS_OWNER_EMAIL` later does not demote the old owner row.
 
 Still to build before that is a real product for strangers:
 
