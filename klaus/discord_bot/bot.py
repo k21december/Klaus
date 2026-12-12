@@ -28,6 +28,8 @@ from openai import OpenAI
 
 from klaus.core import notifier
 from klaus.core.config import config
+from klaus.core.context import current_user_id
+from klaus.core.policy import policy_for
 
 log = logging.getLogger(__name__)
 
@@ -258,6 +260,19 @@ def klausify(raw: str) -> str:
 # Discord events
 # ---------------------------------------------------------------------------
 
+OWNER_ONLY_REPLY = "Outlook and other host tools are only available to the owner of this Klaus."
+
+
+def is_discord_owner(author_id: object) -> bool:
+    """Exact match of the author's id against ``DISCORD_OWNER_ID``.
+
+    Unset means nobody on Discord is the owner, so a bot invited to a shared
+    server never hands out the operator's inbox by default.
+    """
+    owner_id = (config.get("DISCORD_OWNER_ID") or "").strip()
+    return bool(owner_id) and str(author_id) == owner_id
+
+
 @client.event
 async def on_ready() -> None:
     """Log when the bot is online and register with the notifier."""
@@ -281,10 +296,15 @@ async def on_message(message: discord.Message) -> None:
     user_query = text[5:].strip()
 
     intent_data = parse_intent(user_query)
+    owner = is_discord_owner(message.author.id)
+
+    # --- Outlook brief (original flow), owner only ---
+    if intent_data["intent"] == "outlook_brief" and not owner:
+        await message.channel.send(OWNER_ONLY_REPLY)
+        return
 
     await message.channel.send(klaus_voice_intro(intent_data))
 
-    # --- Outlook brief (original flow) ---
     if intent_data["intent"] == "outlook_brief":
         raw = run_outlook_brief(intent_data.get("date"))
         reply = klausify(raw)
@@ -313,7 +333,12 @@ async def on_message(message: discord.Message) -> None:
             from klaus.core.agent import KlausAgent
 
             agent = KlausAgent()
-            result = agent.handle_goal(user_query)
+            # Non-owners keep their own notes instead of reading the owner's.
+            token = current_user_id.set("local" if owner else f"discord:{message.author.id}")
+            try:
+                result = agent.handle_goal(user_query, tool_policy=policy_for(owner))
+            finally:
+                current_user_id.reset(token)
             # Split long results across multiple messages.
             for i in range(0, len(result), 1900):
                 await message.channel.send(result[i : i + 1900])

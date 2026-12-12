@@ -4,12 +4,14 @@ STATUS: functional
 
 Passwords are hashed with scrypt. Session tokens are random; only their
 SHA-256 is stored. A small in-memory counter slows password guessing and
-limits how often a non-owner account can start a task.
+limits how often a non-owner account can start a task, and how many
+accounts one IP address can create.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import secrets
 import threading
@@ -21,8 +23,13 @@ SESSION_COOKIE = "klaus_session"
 _LOCK = threading.Lock()
 _FAILURES: dict[str, list[float]] = {}
 _RATES: dict[str, list[float]] = {}
+_SIGNUPS: dict[str, list[float]] = {}
+# shortcut: counters live in this process's memory, so they reset on restart
+# and each replica keeps its own; move them to Redis before running more than one.
 _WINDOW = 600.0
 _MAX_FAILURES = 20
+_MAX_SIGNUPS = 5
+MIN_SIGNUP_PASSWORD = 12
 
 
 def hash_password(password: str) -> str:
@@ -51,48 +58,57 @@ def token_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def too_many_failures(ip: str) -> bool:
-    """Return True after too many rejected passwords from ``ip``."""
+def _retry_after(
+    bucket: dict[str, list[float]], key: str, limit: int, window: float, *, count: bool
+) -> int:
+    """Sliding-window check. Returns 0 when allowed, else seconds to wait.
+
+    With ``count`` the allowed call is recorded in the window.
+    """
     now = time.monotonic()
     with _LOCK:
-        stamps = [stamp for stamp in _FAILURES.get(ip, []) if now - stamp < _WINDOW]
-        _FAILURES[ip] = stamps
-        return len(stamps) >= _MAX_FAILURES
+        stamps = [stamp for stamp in bucket.get(key, []) if now - stamp < window]
+        if len(stamps) >= limit:
+            bucket[key] = stamps
+            return max(1, math.ceil(window - (now - stamps[0])))
+        if count:
+            stamps.append(now)
+        bucket[key] = stamps
+        return 0
+
+
+def too_many_failures(ip: str) -> int:
+    """Seconds ``ip`` must wait after too many rejected passwords, else 0."""
+    return _retry_after(_FAILURES, ip, _MAX_FAILURES, _WINDOW, count=False)
 
 
 def record_failure(ip: str) -> None:
     """Count one rejected password for ``ip``."""
-    now = time.monotonic()
-    with _LOCK:
-        stamps = [stamp for stamp in _FAILURES.get(ip, []) if now - stamp < _WINDOW]
-        stamps.append(now)
-        _FAILURES[ip] = stamps
+    _retry_after(_FAILURES, ip, 10**9, _WINDOW, count=True)
 
 
-def rate_limited(user_id: str, is_owner: bool) -> bool:
-    """Limit how often a non-owner can start work. Owners are not limited.
+def signup_limited(ip: str) -> int:
+    """Count one signup attempt from ``ip``. Returns seconds to wait, else 0.
 
-    The cap applies whenever the account is not the owner, so a deployment
-    that later turns on public signups does not need a second switch.
-    ``KLAUS_RATE_LIMIT_PER_MINUTE`` defaults to 12. Personal mode only has
-    the owner, so the limit stays idle.
+    Stops one address from mass-creating accounts.
+    """
+    return _retry_after(_SIGNUPS, ip, _MAX_SIGNUPS, 3600.0, count=True)
+
+
+def rate_limited(user_id: str, is_owner: bool) -> int:
+    """Count one goal for a non-owner. Returns seconds to wait, else 0.
+
+    Owners are not limited. The cap applies whenever the account is not the
+    owner, so turning on public signups does not need a second switch.
+    ``KLAUS_RATE_LIMIT_PER_MINUTE`` defaults to 12.
     """
     if is_owner:
-        return False
+        return 0
     try:
         limit = int(os.getenv("KLAUS_RATE_LIMIT_PER_MINUTE") or "12")
     except ValueError:
         limit = 12
-    limit = max(1, limit)
-    now = time.monotonic()
-    with _LOCK:
-        stamps = [stamp for stamp in _RATES.get(user_id, []) if now - stamp < 60]
-        if len(stamps) >= limit:
-            _RATES[user_id] = stamps
-            return True
-        stamps.append(now)
-        _RATES[user_id] = stamps
-        return False
+    return _retry_after(_RATES, user_id, max(1, limit), 60.0, count=True)
 
 
 def reset_limits() -> None:
@@ -100,6 +116,7 @@ def reset_limits() -> None:
     with _LOCK:
         _FAILURES.clear()
         _RATES.clear()
+        _SIGNUPS.clear()
 
 
 def signups_open() -> bool:

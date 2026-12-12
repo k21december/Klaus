@@ -32,11 +32,14 @@ from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.history import TaskHistory
 from klaus.core.policy import policy_for, tool_allowed
+from klaus.core.coerce import coerce_bool
 from klaus.web.auth import (
+    MIN_SIGNUP_PASSWORD,
     SESSION_COOKIE,
     hash_password,
     rate_limited,
     record_failure,
+    signup_limited,
     signups_open,
     too_many_failures,
     verify_password,
@@ -59,6 +62,17 @@ _NO_UI = {
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=8, max_length=200)
+
+
+class SignupIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=MIN_SIGNUP_PASSWORD, max_length=200)
+
+
+def _too_many(detail: str, retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=429, detail=detail, headers={"Retry-After": str(retry_after)}
+    )
 
 
 MAX_GOAL_CHARS = 2000
@@ -110,7 +124,12 @@ def _policy_for(user: dict[str, Any]) -> Callable[[str, str], bool]:
 
 
 def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[dict[str, Any]]:
-    """Hide host tools from non-owner accounts. The registry itself is unchanged."""
+    """Show only actions this account may run; lock workers with none.
+
+    The registry itself is unchanged. This is display only: the agent's
+    execution-time policy is what actually blocks a host tool.
+    """
+    owner = bool(user["is_owner"])
     presented: list[dict[str, Any]] = []
     for row in rows:
         actions = row.get("actions") or {}
@@ -119,9 +138,9 @@ def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[d
         allowed = {
             name: desc
             for name, desc in actions.items()
-            if tool_allowed(str(row["name"]), name, is_owner=bool(user["is_owner"]))
+            if tool_allowed(str(row["name"]), name, is_owner=owner)
         }
-        if actions and not allowed:
+        if not owner and not allowed:
             presented.append(
                 {
                     **row,
@@ -134,12 +153,12 @@ def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[d
                 }
             )
         else:
-            presented.append({**row, "actions": allowed or actions})
+            presented.append({**row, "actions": allowed})
     return presented
 
 
 def _set_session(response: Response, token: str) -> None:
-    secure = (config.get("KLAUS_COOKIE_SECURE") or "").lower() in {"1", "true", "yes"}
+    secure = coerce_bool(config.get("KLAUS_COOKIE_SECURE"))
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -156,8 +175,8 @@ def _public_user(user: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_credentials(history: TaskHistory, body: Credentials, ip: str) -> dict[str, Any]:
-    if too_many_failures(ip):
-        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again later.")
+    if wait := too_many_failures(ip):
+        raise _too_many("Too many sign-in attempts. Try again later.", wait)
     email = body.email.strip().lower()
     if not _EMAIL.match(email):
         raise HTTPException(status_code=422, detail="Enter a valid email address.")
@@ -179,8 +198,8 @@ def _bootstrap(history: TaskHistory) -> None:
             "The console has no account until they are."
         )
         return
-    if len(password) < 8:
-        log.warning("KLAUS_OWNER_PASSWORD should be at least 8 characters.")
+    if len(password) < MIN_SIGNUP_PASSWORD:
+        log.warning("KLAUS_OWNER_PASSWORD should be at least %d characters.", MIN_SIGNUP_PASSWORD)
     if password == "change-me-now":
         log.warning(
             "KLAUS_OWNER_PASSWORD is still the sample value. Change it before sharing the URL."
@@ -278,19 +297,29 @@ def create_app(
         return {"ok": True, **_public_user(user)}
 
     @app.post("/api/auth/signup")
-    def signup(body: Credentials, request: Request, response: Response) -> dict[str, Any]:
+    def signup(body: SignupIn, request: Request, response: Response) -> dict[str, Any]:
         if not signups_open():
             raise HTTPException(status_code=403, detail="Signups are closed on this deployment.")
         history = _history(request)
         email = body.email.strip().lower()
         if not _EMAIL.match(email):
             raise HTTPException(status_code=422, detail="Enter a valid email address.")
-        if too_many_failures(_client_ip(request)):
-            raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
+        ip = _client_ip(request)
+        if wait := too_many_failures(ip):
+            raise _too_many("Too many attempts. Try again later.", wait)
+        if wait := signup_limited(ip):
+            raise _too_many("Too many new accounts from this address. Try again later.", wait)
+        taken = "An account with that email already exists."
+        # The owner email is reserved even before the owner account exists,
+        # so a public signup can never sit where the owner should be.
+        if email == (config.get("KLAUS_OWNER_EMAIL") or "").strip().lower():
+            raise HTTPException(status_code=409, detail=taken)
         try:
+            # New accounts are never owners. The password is not compared to
+            # an existing account, so 409 says nothing about it.
             user_id = history.create_user(email, hash_password(body.password), is_owner=False)
         except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(status_code=409, detail=taken) from exc
         _set_session(response, history.create_session(user_id))
         return {"ok": True, "email": email, "is_owner": False}
 
@@ -301,6 +330,7 @@ def create_app(
         return {"ok": True}
 
     @app.get("/api/me")
+    @app.get("/api/auth/me")
     def me(request: Request) -> dict[str, Any]:
         return _public_user(_user_from_request(request))
 
@@ -334,11 +364,8 @@ def create_app(
         problem = _goal_problem(goal)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
-        if rate_limited(user["id"], bool(user["is_owner"])):
-            raise HTTPException(
-                status_code=429,
-                detail="Rate limit reached. Wait a minute and try again.",
-            )
+        if wait := rate_limited(user["id"], bool(user["is_owner"])):
+            raise _too_many("Rate limit reached. Wait a minute and try again.", wait)
         return await asyncio.to_thread(
             execute_goal,
             _agent(request),
@@ -376,8 +403,11 @@ def create_app(
                 if problem:
                     await _send(websocket, _error(problem))
                     continue
-                if rate_limited(user["id"], bool(user["is_owner"])):
-                    await _send(websocket, _error("Rate limit reached. Wait a minute and try again."))
+                if wait := rate_limited(user["id"], bool(user["is_owner"])):
+                    await _send(
+                        websocket,
+                        _error(f"Rate limit reached. Try again in {wait} seconds."),
+                    )
                     continue
                 if not await _stream_goal(websocket, agent_obj, history, goal, user):
                     return

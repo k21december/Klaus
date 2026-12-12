@@ -16,6 +16,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from klaus.core.coerce import coerce_bool
+
 # ---------------------------------------------------------------------------
 # Load .env once at import time.  The .env file is expected at the project
 # root (one level above the klaus/ package).
@@ -83,14 +85,10 @@ def state_dir() -> Path:
 def public_signups() -> bool:
     """Return True when ``PUBLIC_SIGNUPS`` allows new accounts.
 
-    Default is false: Klaus is a private tool until the operator opts in.
+    Parsed with :func:`coerce_bool` (true/1/yes/on). Anything else, including
+    unset, ``"False"``, ``"0"`` and ``""``, keeps signups closed.
     """
-    return (os.getenv("PUBLIC_SIGNUPS") or "false").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    return coerce_bool(os.getenv("PUBLIC_SIGNUPS"))
 
 
 def runtime_info() -> dict[str, bool | str]:

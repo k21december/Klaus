@@ -410,8 +410,9 @@ function Gate({
             disabled={closed || busy}
             onChange={(event) => setPassword(event.target.value)}
           />
+          {mode === "signup" ? <p className="hint">At least 12 characters.</p> : null}
           {error ? <p className="banner">{error}</p> : null}
-          <button className="send" type="submit" disabled={closed || busy || !email.trim() || password.length < 8}>
+          <button className="send" type="submit" disabled={closed || busy || !email.trim() || password.length < (mode === "signup" ? 12 : 8)}>
             {busy ? "Checking" : mode === "signup" ? "Create account" : "Enter console"}
           </button>
           {canSignup ? (

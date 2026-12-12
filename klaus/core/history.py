@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import sqlite3
 import threading
@@ -20,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from klaus.core.config import config
+
+log = logging.getLogger(__name__)
 
 
 def _utcnow() -> str:
@@ -104,22 +107,28 @@ class TaskHistory:
             raise ValueError("An account with that email already exists.") from exc
         return user_id
 
-    def ensure_owner(self, email: str, password_hash: str) -> None:
+    def ensure_owner(self, email: str, password_hash: str) -> bool:
         """Create the owner account when that email is not registered yet.
 
-        An existing account is left alone, so a password changed later is
-        not reset on every restart. The password hash is what gets stored.
+        An existing owner is left alone, so a password changed later is not
+        reset on every restart. An existing *non-owner* with that email is
+        also left alone and an error is logged: promoting it would hand host
+        tools to whoever signed up first with that address. Returns whether
+        the email now belongs to an owner.
         """
         existing = self.user_by_email(email)
-        if existing:
-            if not existing["is_owner"]:
-                with self._lock, self._connect() as conn:
-                    conn.execute(
-                        "UPDATE users SET is_owner = 1 WHERE id = ?",
-                        (existing["id"],),
-                    )
-            return
-        self.create_user(email, password_hash, is_owner=True)
+        if existing is None:
+            self.create_user(email, password_hash, is_owner=True)
+            return True
+        if not existing["is_owner"]:
+            log.error(
+                "KLAUS_OWNER_EMAIL matches an existing non-owner account. It was "
+                "not promoted. Delete that row from the users table in %s or "
+                "pick another owner email, then restart.",
+                self.path,
+            )
+            return False
+        return True
 
     def has_users(self) -> bool:
         with self._lock, self._connect() as conn:
