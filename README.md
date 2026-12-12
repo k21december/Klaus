@@ -109,7 +109,29 @@ pytest
 python scripts/eval.py
 ```
 
-`scripts/eval.py` runs a few demo-planner goals and prints success rate and latency. It does not call OpenAI.
+`scripts/eval.py` runs a few demo-planner goals and prints success rate and latency. It does not call OpenAI, and it exits non-zero if any goal misses.
+
+One command runs everything the console depends on:
+
+```bash
+bash scripts/check_console.sh
+```
+
+It creates `.venv` if missing, then runs ruff, pytest, the eval, `npm ci` + `tsc --noEmit` + `npm run build` in `web/`, and `scripts/smoke.py`. The smoke script starts the real server (`python -m klaus.web`) on a free port with the demo planner and a temp state dir, logs in over HTTP, drives the real WebSocket to `17 * 23 = 391`, sends bad JSON, drops a socket mid-goal, and checks `GET /` serves the built console. Nothing talks to OpenAI or Discord.
+
+## Console streaming design
+
+The full event list lives in one place, the docstring at the top of `klaus/core/events.py`. `web/src/types.ts` has the same list as a TypeScript union (`ServerMessage`), so the compiler flags a renamed field in the UI.
+
+Why it is built this way:
+
+- **Flat, typed events.** Each message is `{"type": ..., ...}`: `ready`, `task`, `planner`, `plan`, `tool_call`, `tool_result`, `final`, `error`. The UI switches on `type` and needs no unwrapping. `tool_result` carries `duration_ms`, so the console shows how long each worker call took.
+- **Exactly one terminal event per goal.** A goal ends with `final` (it worked) or `error` (it was rejected or it failed). The agent writes its own `final`/`error` into the stored trace, but the server keeps those off the socket and sends one terminal message built from the finished task row. The UI can then unlock the Send button on the first terminal message without counting. This holds even when the planner raises or a worker raises.
+- **When a goal counts as failed.** A goal is `error` if it raised, if the planner failed, or if every tool call it made failed. Before this change, a goal whose only step crashed was still saved as `success`.
+- **Bad input never kills the socket.** Bad JSON, a missing goal, an empty goal, or a goal over 2000 characters gets an `error` message and the socket stays open. REST `POST /api/tasks` uses the same check and returns 422 with the same wording. 2000 characters is plenty for a task and keeps a pasted novel out of the planner prompt and the database.
+- **Disconnects cancel cleanly.** Workers run in a thread, and Python cannot kill a thread safely. So the server sets a cancel flag when a send fails, and the runner checks that flag every time the agent emits an event. The worker call already running finishes, then the run stops and the row is saved as `cancelled`. On startup, any row still marked `running` (the process died mid-task) is also marked `cancelled`. A task row never stays `running` forever.
+- **One socket per session, with reconnect.** The console used to open a new socket for every goal. Now it keeps one, shows its state in the top bar (Connecting, Connected, Reconnecting n/5, Offline + Retry), and reconnects after a drop with backoff of 1s, 2s, 4s, 8s, 15s before giving up. An `error` before `ready` means the session cookie is bad, and retrying won't fix that, so it stops there. If the socket drops mid-goal, that turn is marked as an error because the server has already cancelled it.
+- **Demo planner fallback.** Any goal it has no rule for, like "write me a poem", gets the `utility.help` answer listing what the demo can do. A test runs every eval goal plus that one.
 
 ## Going public later
 

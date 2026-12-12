@@ -20,6 +20,10 @@ jobs:
         run: ruff check klaus tests scripts
       - name: Test
         run: python -m pytest
+      - name: Eval (demo planner, must be 100%)
+        run: python scripts/eval.py
+      - name: Smoke (real server over HTTP + WebSocket)
+        run: python scripts/smoke.py
 
   web:
     runs-on: ubuntu-latest
