@@ -38,13 +38,16 @@ export type TaskSummary = {
   latency_ms: number | null;
 };
 
+export type StepStatus = "pending" | "running" | "success" | "error" | "unavailable";
+
 export type StepView = {
   worker: string;
   action: string;
   reason: string;
-  kwargs: string;
-  status: "pending" | "running" | "success" | "error" | "unavailable";
+  args: string;
+  status: StepStatus;
   output: string;
+  durationMs: number | null;
 };
 
 export type Turn = {
@@ -56,10 +59,42 @@ export type Turn = {
   latencyMs: number | null;
 };
 
-export type ServerEvent = {
-  type: string;
-  [key: string]: unknown;
+// Mirrors the WebSocket contract in klaus/core/events.py. Change both together.
+export type PlannedStep = {
+  worker: string;
+  action: string;
+  reason: string;
+  args: Record<string, string>;
 };
+
+export type ServerMessage =
+  | { type: "ready"; planner: PlannerInfo }
+  | { type: "task"; task_id: string; goal: string }
+  | { type: "planner"; name: string; model?: string; detail?: string }
+  | { type: "plan"; round: number; steps: PlannedStep[] }
+  | ({ type: "tool_call"; n: number } & PlannedStep)
+  | {
+      type: "tool_result";
+      n: number;
+      worker: string;
+      action: string;
+      status: "success" | "error" | "unavailable";
+      result?: string;
+      error?: string;
+      duration_ms?: number;
+    }
+  | {
+      type: "final";
+      task_id: string;
+      status: "success";
+      result: string;
+      successes: number;
+      total: number;
+      latency_ms: number;
+    }
+  | { type: "error"; message: string; task_id?: string };
+
+export type ConnectionState = "connecting" | "open" | "reconnecting" | "offline";
 
 export type Health = {
   status: string;

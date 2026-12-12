@@ -1,69 +1,69 @@
-import type { ServerEvent, StepView, Turn } from "./types";
+import type { ServerMessage, StepStatus, StepView, Turn } from "./types";
 
-function kwargsText(value: unknown): string {
-  if (!value || typeof value !== "object") return "";
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (!entries.length) return "";
-  return entries.map(([key, item]) => `${key}=${String(item)}`).join("  ");
+function argsText(value: Record<string, string> | undefined): string {
+  if (!value) return "";
+  return Object.entries(value)
+    .map(([key, item]) => `${key}=${item}`)
+    .join("  ");
 }
 
-export function applyEvent(turn: Turn, event: ServerEvent): Turn {
-  const next: Turn = {
-    ...turn,
-    steps: turn.steps.map((step) => ({ ...step })),
-  };
+function newStep(worker: string, action: string, reason: string, status: StepStatus): StepView {
+  return { worker, action, reason, args: "", status, output: "", durationMs: null };
+}
 
-  if (event.type === "plan") {
-    const incoming = Array.isArray(event.steps) ? event.steps : [];
-    const added: StepView[] = incoming.map((item) => {
-      const step = item as Record<string, unknown>;
-      return {
-        worker: String(step.worker ?? ""),
-        action: String(step.action ?? ""),
-        reason: String(step.reason ?? ""),
-        kwargs: kwargsText(step.kwargs),
-        status: "pending",
-        output: "",
-      };
-    });
-    next.steps = [...next.steps, ...added];
-    return next;
-  }
+/** Fold one server message into a turn. Returns a new object; never mutates. */
+export function applyEvent(turn: Turn, event: ServerMessage): Turn {
+  const steps = turn.steps.map((step) => ({ ...step }));
+  const find = (status: StepStatus, worker: string, action: string) =>
+    steps.findIndex((s) => s.status === status && s.worker === worker && s.action === action);
 
-  if (event.type === "step_start" || event.type === "step_end") {
-    const worker = String(event.worker ?? "");
-    const action = String(event.action ?? "");
-    const wanted = event.type === "step_start" ? "pending" : "running";
-    const index = next.steps.findIndex(
-      (step) => step.status === wanted && step.worker === worker && step.action === action,
-    );
-    if (index === -1) return next;
-    const current = next.steps[index];
-    if (event.type === "step_start") {
-      next.steps[index] = { ...current, status: "running" };
-      return next;
+  switch (event.type) {
+    case "plan": {
+      const added = event.steps.map((step) => ({
+        ...newStep(step.worker, step.action, step.reason, "pending"),
+        args: argsText(step.args),
+      }));
+      return { ...turn, steps: [...steps, ...added] };
     }
-    const status = String(event.status ?? "error");
-    const output = String(event.result ?? event.error ?? "");
-    const safeStatus =
-      status === "success" || status === "error" || status === "unavailable" ? status : "error";
-    next.steps[index] = { ...current, status: safeStatus, output };
-    return next;
+    case "tool_call": {
+      const index = find("pending", event.worker, event.action);
+      const base = index === -1 ? newStep(event.worker, event.action, event.reason, "pending") : steps[index];
+      const running = { ...base, status: "running" as const, args: argsText(event.args) };
+      if (index === -1) steps.push(running);
+      else steps[index] = running;
+      return { ...turn, steps };
+    }
+    case "tool_result": {
+      // A tool blocked by account policy reports a result without a call.
+      let index = find("running", event.worker, event.action);
+      if (index === -1) index = find("pending", event.worker, event.action);
+      const base = index === -1 ? newStep(event.worker, event.action, "", "pending") : steps[index];
+      const done: StepView = {
+        ...base,
+        status: event.status,
+        output: event.result ?? event.error ?? "",
+        durationMs: event.duration_ms ?? null,
+      };
+      if (index === -1) steps.push(done);
+      else steps[index] = done;
+      return { ...turn, steps };
+    }
+    case "final":
+      return {
+        ...turn,
+        steps: steps.filter((step) => step.status !== "pending"),
+        answer: event.result,
+        status: "done",
+        latencyMs: event.latency_ms,
+      };
+    case "error":
+      return {
+        ...turn,
+        steps: steps.filter((step) => step.status !== "pending"),
+        answer: event.message,
+        status: "error",
+      };
+    default:
+      return turn;
   }
-
-  if (event.type === "final") {
-    next.answer = String(event.result ?? "");
-    next.status = "done";
-    next.latencyMs = typeof event.latency_ms === "number" ? event.latency_ms : next.latencyMs;
-    next.steps = next.steps.filter((step) => step.status !== "pending");
-    return next;
-  }
-
-  if (event.type === "error") {
-    next.status = "error";
-    next.answer = String(event.message ?? "The task failed.");
-    return next;
-  }
-
-  return next;
 }

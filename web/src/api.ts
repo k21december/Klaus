@@ -1,4 +1,4 @@
-import type { Health, ServerEvent, TaskSummary, WorkersResponse } from "./types";
+import type { ConnectionState, Health, ServerMessage, TaskSummary, WorkersResponse } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
@@ -84,67 +84,84 @@ export async function fetchTasks(): Promise<TaskSummary[]> {
   return body.tasks;
 }
 
-export type TaskDone = {
-  id: string;
-  status: string;
-  result: string;
-  error: string | null;
-  latency_ms: number | null;
+export const MAX_RECONNECTS = 5;
+
+export type ConsoleSocket = {
+  /** Returns false when the socket is not open, so the caller can say so. */
+  send: (goal: string) => boolean;
+  retry: () => void;
+  close: () => void;
 };
 
-export function runGoal(
-  goal: string,
-  handlers: {
-    onEvent: (event: ServerEvent) => void;
-    onDone: (task: TaskDone) => void;
-    onError: (message: string) => void;
-  },
-): () => void {
-  const socket = new WebSocket(wsUrl());
-  let settled = false;
-  const fail = (message: string) => {
-    if (settled) return;
-    settled = true;
-    handlers.onError(message);
-    socket.close();
-  };
-  socket.onmessage = (ev) => {
-    let message: {
-      type?: string;
-      event?: ServerEvent;
-      task?: TaskDone;
-      message?: string;
+/**
+ * One socket for the whole signed-in session. After an unexpected drop it
+ * reconnects with exponential backoff (1s, 2s, 4s, 8s, 15s) and gives up
+ * after MAX_RECONNECTS tries; `retry()` starts over. An error before
+ * `ready` means the session is not valid, so it does not retry that.
+ */
+export function connectConsole(handlers: {
+  onMessage: (message: ServerMessage) => void;
+  onState: (state: ConnectionState, attempt: number) => void;
+}): ConsoleSocket {
+  let socket: WebSocket | null = null;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+
+  const open = () => {
+    clearTimeout(timer);
+    let ready = false;
+    let rejected = false;
+    handlers.onState(attempt ? "reconnecting" : "connecting", attempt);
+    const current = new WebSocket(wsUrl());
+    socket = current;
+    current.onmessage = (ev) => {
+      let message: ServerMessage;
+      try {
+        message = JSON.parse(String(ev.data)) as ServerMessage;
+      } catch {
+        return;
+      }
+      if (message.type === "ready") {
+        ready = true;
+        attempt = 0;
+        handlers.onState("open", 0);
+      } else if (message.type === "error" && !ready) {
+        rejected = true;
+      }
+      handlers.onMessage(message);
     };
-    try {
-      message = JSON.parse(String(ev.data)) as typeof message;
-    } catch {
-      fail("Klaus sent an unreadable message.");
-      return;
-    }
-    if (message.type === "ready") {
+    current.onclose = () => {
+      if (socket !== current || stopped) return;
+      socket = null;
+      if (rejected || attempt >= MAX_RECONNECTS) {
+        handlers.onState("offline", attempt);
+        return;
+      }
+      attempt += 1;
+      handlers.onState("reconnecting", attempt);
+      timer = setTimeout(open, Math.min(1000 * 2 ** (attempt - 1), 15000));
+    };
+  };
+
+  open();
+  return {
+    send(goal) {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return false;
       socket.send(JSON.stringify({ type: "run", goal }));
-      return;
-    }
-    if (message.type === "event" && message.event) {
-      handlers.onEvent(message.event);
-      return;
-    }
-    if (message.type === "done" && message.task) {
-      settled = true;
-      handlers.onDone(message.task);
-      socket.close();
-      return;
-    }
-    if (message.type === "error") {
-      fail(message.message || "Request failed.");
-    }
-  };
-  socket.onerror = () => fail("Could not connect to Klaus.");
-  socket.onclose = () => {
-    if (!settled) fail("Connection closed before the task finished.");
-  };
-  return () => {
-    settled = true;
-    socket.close();
+      return true;
+    },
+    retry() {
+      attempt = 0;
+      socket?.close();
+      socket = null;
+      open();
+    },
+    close() {
+      stopped = true;
+      clearTimeout(timer);
+      socket?.close();
+      socket = null;
+    },
   };
 }

@@ -89,6 +89,19 @@ code, pre { font-family: var(--mono); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.conn.open .dot { background: var(--ok); }
+.conn.connecting .dot, .conn.reconnecting .dot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.conn.offline { color: var(--bad); }
+.conn.offline .dot { background: var(--bad); }
+.conn .textlink { margin: 0; padding: 2px 8px; }
 .whoami { color: var(--muted); font-size: 12px; font-family: var(--mono); }
 
 .ghost, .send, .tab, .examples button, .history button, .textlink {
@@ -257,6 +270,11 @@ code, pre { font-family: var(--mono); }
   font-size: 14px;
   font-family: var(--sans);
 }
+.bubble.agent.error {
+  border-color: rgba(240, 160, 160, 0.45);
+  background: rgba(240, 160, 160, 0.06);
+}
+.bubble.agent.error .who { color: var(--bad); }
 .bubble.agent.error pre { color: var(--bad); }
 .latency {
   margin: 10px 0 0;

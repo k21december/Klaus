@@ -1,17 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  connectConsole,
   fetchHealth,
   fetchMe,
   fetchTasks,
   fetchWorkers,
   login,
   logout,
-  runGoal,
+  MAX_RECONNECTS,
   signup,
-  type TaskDone,
+  type ConsoleSocket,
 } from "./api";
 import { applyEvent } from "./events";
-import type { Health, Integrations, ServerEvent, TaskSummary, Turn, WorkerInfo } from "./types";
+import type {
+  ConnectionState,
+  Health,
+  Integrations,
+  ServerMessage,
+  TaskSummary,
+  Turn,
+  WorkerInfo,
+} from "./types";
+
+const MAX_GOAL_CHARS = 2000; // same cap as the server (klaus/web/app.py)
 
 const EXAMPLES = [
   "What time is it?",
@@ -57,7 +68,12 @@ export function App() {
   const [running, setRunning] = useState(false);
   const [banner, setBanner] = useState("");
   const [panel, setPanel] = useState<"workers" | "history">("workers");
-  const stopRef = useRef<(() => void) | null>(null);
+  const [connection, setConnection] = useState<{ state: ConnectionState; attempt: number }>({
+    state: "connecting",
+    attempt: 0,
+  });
+  const socketRef = useRef<ConsoleSocket | null>(null);
+  const activeRef = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     const [workerBody, taskBody] = await Promise.all([fetchWorkers(), fetchTasks()]);
@@ -91,7 +107,49 @@ export function App() {
     };
   }, [refresh]);
 
-  useEffect(() => () => stopRef.current?.(), []);
+  const updateTurn = useCallback((id: string, change: (turn: Turn) => Turn) => {
+    setTurns((current) => current.map((item) => (item.id === id ? change(item) : item)));
+  }, []);
+
+  useEffect(() => {
+    if (!authed) return;
+    const socket = connectConsole({
+      onMessage: (message: ServerMessage) => {
+        const active = activeRef.current;
+        if (message.type === "ready") return;
+        if (!active) {
+          if (message.type === "error") setBanner(message.message);
+          return;
+        }
+        updateTurn(active, (turn) => applyEvent(turn, message));
+        if (message.type === "final" || message.type === "error") {
+          activeRef.current = null;
+          setRunning(false);
+          void refresh().catch(() => setBanner("Task finished, but the sidebar failed to refresh."));
+        }
+      },
+      onState: (state, attempt) => {
+        setConnection({ state, attempt });
+        const active = activeRef.current;
+        if (state !== "open" && active) {
+          // The server cancels a task whose socket goes away, so this turn is over.
+          activeRef.current = null;
+          setRunning(false);
+          updateTurn(active, (turn) =>
+            applyEvent(turn, {
+              type: "error",
+              message: "Connection lost before the task finished. Klaus cancelled it on the server.",
+            }),
+          );
+        }
+      },
+    });
+    socketRef.current = socket;
+    return () => {
+      socket.close();
+      socketRef.current = null;
+    };
+  }, [authed, refresh, updateTurn]);
 
   const plannerName = useMemo(() => {
     return plannerDetail || health?.planner?.detail || health?.planner?.name || "planner";
@@ -105,56 +163,34 @@ export function App() {
   }
 
   async function signOut() {
-    stopRef.current?.();
+    socketRef.current?.close();
+    activeRef.current = null;
+    setRunning(false);
     await logout();
     setAuthed(false);
     setEmail("");
     setTurns([]);
   }
 
+  const connected = connection.state === "open";
+
   function send(goal: string) {
     const text = goal.trim();
     if (!text || running) return;
+    if (text.length > MAX_GOAL_CHARS) {
+      setBanner(`That goal is ${text.length} characters. The limit is ${MAX_GOAL_CHARS}.`);
+      return;
+    }
+    const turn = newTurn(text);
+    if (!socketRef.current?.send(text)) {
+      setBanner("Not connected to Klaus. Wait for the connection or press Retry.");
+      return;
+    }
     setBanner("");
     setDraft("");
-    const turn = newTurn(text);
+    activeRef.current = turn.id;
     setTurns((current) => [...current, turn]);
     setRunning(true);
-    const stop = runGoal(text, {
-      onEvent: (event: ServerEvent) => {
-        setTurns((current) =>
-          current.map((item) => (item.id === turn.id ? applyEvent(item, event) : item)),
-        );
-      },
-      onDone: (task: TaskDone) => {
-        setRunning(false);
-        stopRef.current = null;
-        setTurns((current) =>
-          current.map((item) =>
-            item.id === turn.id
-              ? {
-                  ...item,
-                  id: task.id,
-                  status: task.status === "error" ? "error" : "done",
-                  answer: item.answer || task.result,
-                  latencyMs: task.latency_ms,
-                }
-              : item,
-          ),
-        );
-        void refresh().catch(() => setBanner("Task finished, but the sidebar failed to refresh."));
-      },
-      onError: (message: string) => {
-        setRunning(false);
-        stopRef.current = null;
-        setTurns((current) =>
-          current.map((item) =>
-            item.id === turn.id ? { ...item, status: "error", answer: message } : item,
-          ),
-        );
-      },
-    });
-    stopRef.current = stop;
   }
 
   if (!authed) {
@@ -174,6 +210,11 @@ export function App() {
         <p className="planner" title={plannerName}>
           {plannerName}
         </p>
+        <ConnectionBadge
+          state={connection.state}
+          attempt={connection.attempt}
+          onRetry={() => socketRef.current?.retry()}
+        />
         <span className="whoami">{email}</span>
         <button className="ghost" type="button" onClick={() => void signOut()}>
           Sign out
@@ -182,9 +223,11 @@ export function App() {
 
       <div className="shell">
         <aside className="rail">
-          <div className="rail-tabs" role="tablist">
+          <div className="rail-tabs" role="tablist" aria-label="Sidebar">
             <button
               type="button"
+              role="tab"
+              aria-selected={panel === "workers"}
               className={panel === "workers" ? "tab active" : "tab"}
               onClick={() => setPanel("workers")}
             >
@@ -192,6 +235,8 @@ export function App() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={panel === "history"}
               className={panel === "history" ? "tab active" : "tab"}
               onClick={() => setPanel("history")}
             >
@@ -207,7 +252,7 @@ export function App() {
 
         <main className="stage">
           {banner ? <p className="banner">{banner}</p> : null}
-          <Transcript turns={turns} onExample={send} disabled={running} />
+          <Transcript turns={turns} onExample={send} disabled={running || !connected} />
           <form
             className="composer"
             onSubmit={(event) => {
@@ -223,6 +268,8 @@ export function App() {
               rows={1}
               placeholder="Ask Klaus to do something"
               value={draft}
+              maxLength={MAX_GOAL_CHARS}
+              aria-describedby="composer-hint"
               disabled={running}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -232,14 +279,52 @@ export function App() {
                 }
               }}
             />
-            <button className="send" type="submit" disabled={running || !draft.trim()}>
+            <button
+              className="send"
+              type="submit"
+              aria-label={running ? "Klaus is working on the current task" : "Send task"}
+              disabled={running || !connected || !draft.trim()}
+            >
               {running ? "Working" : "Send"}
             </button>
           </form>
-          <p className="hint">Enter to send · Shift+Enter for a new line</p>
+          <p className="hint" id="composer-hint">
+            Enter to send · Shift+Enter for a new line · {draft.length}/{MAX_GOAL_CHARS}
+          </p>
         </main>
       </div>
     </div>
+  );
+}
+
+const CONNECTION_LABEL: Record<ConnectionState, string> = {
+  connecting: "Connecting",
+  open: "Connected",
+  reconnecting: "Reconnecting",
+  offline: "Offline",
+};
+
+function ConnectionBadge({
+  state,
+  attempt,
+  onRetry,
+}: {
+  state: ConnectionState;
+  attempt: number;
+  onRetry: () => void;
+}) {
+  const label =
+    state === "reconnecting" ? `Reconnecting ${attempt}/${MAX_RECONNECTS}` : CONNECTION_LABEL[state];
+  return (
+    <span className={`conn ${state}`} role="status" aria-live="polite">
+      <span className="dot" aria-hidden="true" />
+      {label}
+      {state === "offline" ? (
+        <button className="textlink" type="button" onClick={onRetry}>
+          Retry
+        </button>
+      ) : null}
+    </span>
   );
 }
 
@@ -472,10 +557,13 @@ function Transcript({
                     <code>
                       {step.worker}.{step.action}
                     </code>
-                    <span className="step-status">{step.status}</span>
+                    <span className="step-status">
+                      {step.status}
+                      {step.durationMs != null ? ` · ${step.durationMs} ms` : ""}
+                    </span>
                   </div>
                   {step.reason ? <p className="reason">{step.reason}</p> : null}
-                  {step.kwargs ? <p className="kwargs">{step.kwargs}</p> : null}
+                  {step.args ? <p className="kwargs">{step.args}</p> : null}
                   {step.output ? <pre>{step.output}</pre> : null}
                 </li>
               ))}
@@ -486,8 +574,8 @@ function Transcript({
             </p>
           ) : null}
           {turn.answer ? (
-            <div className={`bubble agent ${turn.status}`}>
-              <span className="who">Klaus</span>
+            <div className={`bubble agent ${turn.status}`} role={turn.status === "error" ? "alert" : undefined}>
+              <span className="who">{turn.status === "error" ? "Klaus · error" : "Klaus"}</span>
               <pre>{turn.answer}</pre>
               {turn.latencyMs != null ? <p className="latency">{turn.latencyMs} ms</p> : null}
             </div>
