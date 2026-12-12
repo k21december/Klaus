@@ -81,8 +81,10 @@ def test_agent_runs_plan_and_emits_events() -> None:
     kinds = [event.type for event in events]
     assert kinds[0] == "planner"
     assert "plan" in kinds
-    assert "step_start" in kinds
-    assert "step_end" in kinds
+    assert "tool_call" in kinds
+    assert "tool_result" in kinds
+    result = next(event for event in events if event.type == "tool_result")
+    assert isinstance(result.data["duration_ms"], int)
     assert kinds[-1] == "final"
     assert planner.calls == 2  # one plan, then an empty follow-up
 

@@ -234,6 +234,23 @@ class TaskHistory:
                 (status, result, error, _utcnow(), latency_ms, task_id),
             )
 
+    def cancel_unfinished(self) -> int:
+        """Close rows left ``running`` by a previous process. Returns the count.
+
+        Klaus runs one web process, so at startup nothing can still be running.
+        """
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE tasks
+                SET status = 'cancelled', error = 'Interrupted',
+                    result = 'Klaus restarted before this task finished.', finished_at = ?
+                WHERE status = 'running'
+                """,
+                (_utcnow(),),
+            )
+        return cursor.rowcount
+
     def list_recent(self, limit: int = 40, user_id: str | None = None) -> list[dict[str, Any]]:
         """Return recent tasks without their event traces.
 

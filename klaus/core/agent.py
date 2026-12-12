@@ -134,7 +134,7 @@ class KlausAgent:
                                 "worker": step["worker"],
                                 "action": step["action"],
                                 "reason": step["reason"],
-                                "kwargs": _public_kwargs(step["kwargs"]),
+                                "args": _public_kwargs(step["kwargs"]),
                             }
                             for step in executable
                         ],
@@ -175,7 +175,7 @@ class KlausAgent:
                     history.append(denied)
                     self._emit(
                         on_event,
-                        AgentEvent("step_end", _public_result(denied, iteration)),
+                        AgentEvent("tool_result", _public_result(denied, iteration)),
                     )
                     blocked.add((step["worker"], step["action"]))
                     break
@@ -184,21 +184,28 @@ class KlausAgent:
                 self._emit(
                     on_event,
                     AgentEvent(
-                        "step_start",
+                        "tool_call",
                         {
                             "n": iteration,
                             "worker": step["worker"],
                             "action": step["action"],
                             "reason": step["reason"],
-                            "kwargs": _public_kwargs(step["kwargs"]),
+                            "args": _public_kwargs(step["kwargs"]),
                         },
                     ),
                 )
+                step_started = time.perf_counter()
                 result_entry = self._execute_step(step, attempt=1)
                 history.append(result_entry)
                 self._emit(
                     on_event,
-                    AgentEvent("step_end", _public_result(result_entry, iteration)),
+                    AgentEvent(
+                        "tool_result",
+                        {
+                            **_public_result(result_entry, iteration),
+                            "duration_ms": int((time.perf_counter() - step_started) * 1000),
+                        },
+                    ),
                 )
 
                 if result_entry.get("status") in {"unavailable", "error"}:

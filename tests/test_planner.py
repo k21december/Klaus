@@ -78,3 +78,26 @@ def test_demo_planner_skips_blocked_browser_goals() -> None:
     planner = DemoPlanner()
     step = planner.plan("build my daily agenda from outlook", _tools(), [], [])
     assert step[0]["action"] == "help"
+
+
+def test_demo_planner_explains_itself_for_unknown_goals(tmp_path, monkeypatch) -> None:
+    """Every eval goal and an off-topic goal get an answer; nothing raises."""
+    import sys
+    from pathlib import Path
+
+    from klaus.core.agent import KlausAgent
+
+    monkeypatch.setenv("KLAUS_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("KLAUS_PLANNER", "demo")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from eval import TASKS
+
+    agent = KlausAgent()
+    for task in TASKS:
+        assert task["expect"].lower() in agent.handle_goal(task["goal"]).lower()
+
+    step = DemoPlanner().plan("write me a poem", _tools(), [], [])
+    assert step[0]["action"] == "help"
+    answer = agent.handle_goal("write me a poem")
+    assert "demo planner" in answer
+    assert "17 * 23" in answer

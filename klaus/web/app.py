@@ -12,7 +12,9 @@ When ``web/dist`` exists it is served as the single-page console.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import threading
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -59,8 +61,20 @@ class Credentials(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+MAX_GOAL_CHARS = 2000
+
+
 class GoalIn(BaseModel):
-    goal: str = Field(min_length=1, max_length=4000)
+    goal: str
+
+
+def _goal_problem(goal: str) -> str | None:
+    """Return a user-facing reason the goal is unusable, or ``None``."""
+    if not goal:
+        return "Goal is empty. Type what you want Klaus to do."
+    if len(goal) > MAX_GOAL_CHARS:
+        return f"Goal is {len(goal)} characters. The limit is {MAX_GOAL_CHARS}."
+    return None
 
 
 def _client_ip(request: Request) -> str:
@@ -191,6 +205,9 @@ def create_app(
         if app.state.history is None:
             app.state.history = TaskHistory()
         _bootstrap(app.state.history)
+        stale = app.state.history.cancel_unfinished()
+        if stale:
+            log.warning("Marked %d task(s) left running by an earlier process as cancelled.", stale)
         if app.state.agent is None:
             log.info("Registering workers.")
             app.state.agent = KlausAgent()
@@ -318,14 +335,15 @@ def create_app(
     @app.post("/api/tasks")
     async def create_task(body: GoalIn, request: Request) -> dict[str, Any]:
         user = _user_from_request(request)
+        goal = body.goal.strip()
+        problem = _goal_problem(goal)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
         if rate_limited(user["id"], bool(user["is_owner"])):
             raise HTTPException(
                 status_code=429,
                 detail="Rate limit reached. Wait a minute and try again.",
             )
-        goal = body.goal.strip()
-        if not goal:
-            raise HTTPException(status_code=422, detail="Goal is empty.")
         return await asyncio.to_thread(
             execute_goal,
             _agent(request),
@@ -349,27 +367,25 @@ def create_app(
         await websocket.send_json({"type": "ready", "planner": planner})
         try:
             while True:
-                message = await websocket.receive_json()
+                raw = await websocket.receive_text()
+                try:
+                    message = json.loads(raw)
+                except ValueError:
+                    message = None
                 if not isinstance(message, dict) or message.get("type") != "run":
-                    await websocket.send_json(
-                        {"type": "error", "message": 'Send {"type": "run", "goal": "..."}.'}
-                    )
+                    await _send(websocket, _error('Send JSON like {"type": "run", "goal": "..."}.'))
                     continue
-                goal = str(message.get("goal", "")).strip()
-                if not goal or len(goal) > 4000:
-                    await websocket.send_json(
-                        {"type": "error", "message": "Goal must be 1–4000 characters."}
-                    )
+                goal = message.get("goal")
+                goal = goal.strip() if isinstance(goal, str) else ""
+                problem = _goal_problem(goal)
+                if problem:
+                    await _send(websocket, _error(problem))
                     continue
                 if rate_limited(user["id"], bool(user["is_owner"])):
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "message": "Rate limit reached. Wait a minute and try again.",
-                        }
-                    )
+                    await _send(websocket, _error("Rate limit reached. Wait a minute and try again."))
                     continue
-                await _stream_goal(websocket, agent_obj, history, goal, user)
+                if not await _stream_goal(websocket, agent_obj, history, goal, user):
+                    return
         except WebSocketDisconnect:
             return
 
@@ -389,8 +405,24 @@ def create_app(
     return app
 
 
+def _error(message: str, task_id: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"type": "error", "message": message}
+    if task_id:
+        payload["task_id"] = task_id
+    return payload
+
+
+async def _send(websocket: WebSocket, payload: dict[str, Any]) -> bool:
+    """Send one message. Returns False when the client is gone."""
+    try:
+        await websocket.send_json(payload)
+    except Exception:  # Starlette and uvicorn raise different types on a closed socket.
+        return False
+    return True
+
+
 async def _ws_error(websocket: WebSocket, message: str) -> None:
-    await websocket.send_json({"type": "error", "message": message})
+    await _send(websocket, _error(message))
     await websocket.close()
 
 
@@ -400,9 +432,15 @@ async def _stream_goal(
     history: TaskHistory,
     goal: str,
     user: dict[str, Any],
-) -> None:
+) -> bool:
+    """Run one goal, forward its events, and finish with one terminal event.
+
+    Returns False when the client disconnected. The run is then cancelled
+    at its next event and still awaited, so its task row is closed.
+    """
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    cancel = threading.Event()
 
     def on_event(payload: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, payload)
@@ -417,29 +455,43 @@ async def _stream_goal(
                 on_event,
                 user["id"],
                 _policy_for(user),
+                cancel,
             )
         finally:
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
     producer = asyncio.create_task(produce())
-    while True:
-        item = await queue.get()
-        if item is None:
-            break
-        await websocket.send_json({"type": "event", "event": item})
-    record = await producer
-    await websocket.send_json(
-        {
-            "type": "done",
-            "task": {
-                "id": record["id"],
-                "status": record["status"],
+    connected = True
+    task_id: str | None = None
+    while (item := await queue.get()) is not None:
+        if item["type"] == "task":
+            task_id = item["task_id"]
+        if item["type"] in {"final", "error"} or not connected:
+            continue  # the terminal event is built from the record below
+        if not await _send(websocket, item):
+            connected = False
+            cancel.set()
+            log.info("Client left during task %s; cancelling.", task_id)
+
+    try:
+        record = await producer
+    except Exception as exc:
+        log.exception("Task %s crashed outside the agent", task_id)
+        terminal = _error(f"Klaus could not run that goal ({exc.__class__.__name__}).", task_id)
+    else:
+        if record["status"] == "success":
+            terminal = {
+                "type": "final",
+                "task_id": record["id"],
+                "status": "success",
                 "result": record["result"],
-                "error": record["error"],
+                "successes": record["successes"],
+                "total": record["total"],
                 "latency_ms": record["latency_ms"],
-            },
-        }
-    )
+            }
+        else:
+            terminal = _error(record["result"], record["id"])
+    return connected and await _send(websocket, terminal)
 
 
 def _ui_file(relative: str) -> FileResponse | JSONResponse:

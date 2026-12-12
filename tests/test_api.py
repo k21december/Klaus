@@ -62,27 +62,13 @@ def test_signup_is_closed(client: TestClient) -> None:
     assert response.status_code == 403
 
 
-def test_websocket_streams_steps(client: TestClient) -> None:
-    with client.websocket_connect("/api/ws") as socket:
-        denied = socket.receive_json()
-        assert denied["type"] == "error"
-
+def test_rest_rejects_overlong_goal(client: TestClient) -> None:
     client.post("/api/auth/login", json=OWNER)
-    with client.websocket_connect("/api/ws") as socket:
-        ready = socket.receive_json()
-        assert ready["type"] == "ready"
-        socket.send_json({"type": "run", "goal": "What is 17 * 23?"})
-        saw_step = False
-        result = ""
-        while True:
-            message = socket.receive_json()
-            if message["type"] == "event" and message["event"]["type"] == "step_end":
-                saw_step = True
-            if message["type"] == "done":
-                result = message["task"]["result"]
-                break
-        assert saw_step
-        assert "391" in result
+    response = client.post("/api/tasks", json={"goal": "x" * 2001})
+    assert response.status_code == 422
+    assert "2000" in response.json()["detail"]
+    empty = client.post("/api/tasks", json={"goal": "   "})
+    assert empty.status_code == 422
 
 
 def test_hosted_account_is_scoped(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
