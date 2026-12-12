@@ -24,6 +24,8 @@ jobs:
         run: python scripts/eval.py
       - name: Smoke (real server over HTTP + WebSocket)
         run: python scripts/smoke.py
+      - name: Smoke public mode (signup, host tools blocked)
+        run: python scripts/smoke.py --public
 
   web:
     runs-on: ubuntu-latest

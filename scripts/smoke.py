@@ -9,12 +9,19 @@ the real ``/api/ws`` socket to a ``391`` answer, and checks that the built
 console is served. Never calls OpenAI or Discord. Exits 0 only if every
 step passed.
 
+``--public`` starts the server with ``PUBLIC_SIGNUPS=true`` instead, signs
+up a brand-new account, and checks that "check my email" is refused by the
+policy gate (no host worker step in the events or the server log) while
+plain arithmetic still answers 391.
+
 Usage:
     python scripts/smoke.py
+    python scripts/smoke.py --public
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
@@ -31,6 +38,7 @@ from websockets.sync.client import connect
 ROOT = Path(__file__).resolve().parent.parent
 OWNER = {"email": "smoke@example.com", "password": "smoke-test-password"}
 TERMINAL = {"final", "error"}
+HOST_TOOLS = {"email", "web", "ubereats", "jobs", "agenda", "notion"}
 
 
 def free_port() -> int:
@@ -53,7 +61,7 @@ def run_goal(ws: Any, goal: str) -> list[dict[str, Any]]:
             return messages
 
 
-def check(base: str, ws_url: str) -> None:
+def wait_healthy(base: str) -> dict[str, Any]:
     step("waiting for /api/health")
     deadline = time.monotonic() + 30
     while True:
@@ -67,6 +75,57 @@ def check(base: str, ws_url: str) -> None:
             raise AssertionError("server did not become healthy within 30s")
         time.sleep(0.3)
     assert health["planner"]["name"] == "demo", health
+    return health
+
+
+def check_public(base: str, ws_url: str, log_path: Path) -> None:
+    health = wait_healthy(base)
+    assert health["public_signups"] is True, health
+    step("healthy: planner demo, signups open")
+
+    with httpx.Client(base_url=base, timeout=10) as http:
+        guest = {"email": "stranger@example.com", "password": "stranger-password-1"}
+        response = http.post("/api/auth/signup", json=guest)
+        assert response.status_code == 200, response.text
+        assert response.json()["is_owner"] is False, response.json()
+        cookie = http.cookies.get("klaus_session")
+        assert cookie, "signup did not set the session cookie"
+        step("signed up a new non-owner account over HTTP")
+
+        owner_grab = http.post("/api/auth/signup", json={**OWNER, "password": "x" * 16})
+        assert owner_grab.status_code == 409, owner_grab.text
+        step("owner email cannot be registered (409)")
+
+        workers = http.get("/api/workers").json()["workers"]
+        runnable = [w["name"] for w in workers if w["name"] in HOST_TOOLS and w["actions"]]
+        assert runnable == [], runnable
+        step("/api/workers lists no runnable host tools")
+
+    headers = {"Cookie": f"klaus_session={cookie}"}
+    with connect(ws_url, additional_headers=headers) as ws:
+        assert json.loads(ws.recv(timeout=5))["type"] == "ready"
+        messages = run_goal(ws, "check my email")
+        types = [m["type"] for m in messages]
+        step(f"'check my email' events: {' -> '.join(types)}")
+        calls = [m for m in messages if m["type"] == "tool_call" and m["worker"] in HOST_TOOLS]
+        assert calls == [], calls
+        refused = [m for m in messages if m["type"] == "tool_result" and m["worker"] == "email"]
+        assert refused and "not available on this account" in refused[0]["error"], messages
+        assert "not available on this account" in messages[-1]["message"], messages[-1]
+        step(f"blocked: {messages[-1]['message']}")
+
+        messages = run_goal(ws, "What is 17 * 23?")
+        assert messages[-1]["type"] == "final", messages[-1]
+        assert "391" in messages[-1]["result"], messages[-1]
+        step("same socket: 17 * 23 -> 391")
+
+    ran = [line for line in log_path.read_text().splitlines() if "Step [email." in line]
+    assert ran == [], ran
+    step("server log shows no email worker step")
+
+
+def check(base: str, ws_url: str) -> None:
+    health = wait_healthy(base)
     assert health["public_signups"] is False, health
     step(f"healthy: version {health['version']}, planner demo, signups closed")
 
@@ -129,6 +188,9 @@ def check(base: str, ws_url: str) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--public", action="store_true", help="PUBLIC_SIGNUPS=true mode")
+    public = parser.parse_args().public
     port = free_port()
     state = tempfile.mkdtemp(prefix="klaus-smoke-")
     env = {key: value for key, value in os.environ.items() if key != "OPENAI_API_KEY"}
@@ -137,7 +199,7 @@ def main() -> int:
         KLAUS_STATE_DIR=state,
         KLAUS_OWNER_EMAIL=OWNER["email"],
         KLAUS_OWNER_PASSWORD=OWNER["password"],
-        PUBLIC_SIGNUPS="false",
+        PUBLIC_SIGNUPS="true" if public else "false",
         KLAUS_HOST="127.0.0.1",
         KLAUS_PORT=str(port),
         DISCORD_BOT_TOKEN="",
@@ -153,7 +215,11 @@ def main() -> int:
             stderr=subprocess.STDOUT,
         )
     try:
-        check(f"http://127.0.0.1:{port}", f"ws://127.0.0.1:{port}/api/ws")
+        base, ws_url = f"http://127.0.0.1:{port}", f"ws://127.0.0.1:{port}/api/ws"
+        if public:
+            check_public(base, ws_url, log_path)
+        else:
+            check(base, ws_url)
         if server.poll() is not None:
             raise AssertionError(f"server exited early with code {server.returncode}")
     except Exception as exc:
