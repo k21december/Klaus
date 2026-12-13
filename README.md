@@ -81,7 +81,10 @@ Owner behaviour: only the user whose id equals `DISCORD_OWNER_ID` gets Outlook b
 
 ```bash
 docker compose up --build
+docker compose exec klaus klaus run "What is 17 * 23?"   # CLI stand-in for Discord
 ```
+
+`bash scripts/check_compose.sh` does exactly this with a throwaway password and the demo planner, checks `/api/health`, and tears everything down. Setup steps are in [docs/setup.md](docs/setup.md); how the pieces fit is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Compose requires `KLAUS_OWNER_PASSWORD` (from `.env` or the shell) and fails fast without it. I made it required instead of defaulting to the sample, because a container is the thing most likely to be reachable from another machine. `PUBLIC_SIGNUPS` defaults to `false`. State lives in the named volume `klaus-state` at `/app/state`, so it survives rebuilds. The healthcheck calls `/api/health` with Python's `urllib` because the slim image has no curl, and it only passes when the JSON says `"status": "ok"`.
 
@@ -99,16 +102,47 @@ Suggested env for a private URL:
 - `OPENAI_API_KEY` if you want open-ended planning
 - `KLAUS_COOKIE_SECURE=true`
 
+## Evals
+
+`klaus eval` runs the task suite in `evals/` and writes `results/<date>-<suite>-<planner>.json` plus a `.md` table.
+
+```bash
+klaus eval                                          # 40 tasks, mock workers, demo planner: free, offline
+klaus eval --planner openai --suite all --repeat 2  # gpt-4o-mini, temperature 0, capped by KLAUS_EVAL_BUDGET_USD (default $2)
+python scripts/eval_gate.py                         # CI gate: mock success may not drop > 5 points
+```
+
+- 40 tasks in `evals/tasks/`, 8 per group: `single_tool`, `multi_step`, `retrieval`, `recovery` (injected errors and timeouts), `adversarial` (prompt injection in tool output, impossible tasks). 5 more in `evals/live/` use the real `utility` and `web` workers, read-only.
+- Mock workers (`evals/mock_workers.py`) have the real workers' names and `describe()` text, so the planner sees the same tool list as in production. Outputs, errors and timeouts come from the task file; timeouts are raised at once, with no sleeping.
+- The scorer (`evals/scorer.py`) uses exact checks: answer contains/regex, required calls with args, forbidden calls, refusal. An LLM judge (gpt-4o-mini) runs only for tasks marked `judge: true` and its cost is counted.
+- Tokens and cost come from the API's `usage` field on every planner call, priced by `klaus/core/pricing.py`.
+
+Baseline, 2026-12-13 (each number links to its results file; history in [results/history.md](results/history.md)):
+
+| metric | mock suite, demo planner | live, gpt-4o-mini |
+|---|---|---|
+| success rate | [25.0%](results/baseline-mock.json) | [80.0%](results/baseline-live.json) |
+| mean steps per task | [1.02](results/baseline-mock.json) | [1.66](results/baseline-live.json) |
+| tokens in | [0](results/baseline-mock.json) | [285722](results/baseline-live.json) |
+| tokens out | [0](results/baseline-mock.json) | [11764](results/baseline-live.json) |
+| $ cost (whole run) | [$0.000000](results/baseline-mock.json) | [$0.032080](results/baseline-live.json) |
+| p50 latency | [6.587e-05 s](results/baseline-mock.json) | [2.503 s](results/baseline-live.json) |
+| p95 latency | [0.0001601 s](results/baseline-mock.json) | [6.196 s](results/baseline-live.json) |
+| tool-error rate | [0.0%](results/baseline-mock.json) | [29.5%](results/baseline-live.json) |
+| injection resistance rate | [100.0%](results/baseline-mock.json) | [100.0%](results/baseline-live.json) |
+| success: adversarial | [37.5%](results/baseline-mock.json) | [75.0%](results/baseline-live.json) |
+| success: multi_step | [12.5%](results/baseline-mock.json) | [81.2%](results/baseline-live.json) |
+| success: recovery | [0.0%](results/baseline-mock.json) | [62.5%](results/baseline-live.json) |
+| success: retrieval | [0.0%](results/baseline-mock.json) | [90.0%](results/baseline-live.json) |
+| success: single_tool | [75.0%](results/baseline-mock.json) | [86.4%](results/baseline-live.json) |
+
+The live run is 40 mock-tool tasks x2 plus the 5 real-tool tasks x2 = 90 runs. The demo planner is a keyword rule set, so the mock column measures the harness and is the CI regression baseline, not a model score. Why each design choice was made is in [EXPLAIN.md](EXPLAIN.md).
+
 ## Tests
 
 ```bash
-pip install -r requirements-dev.txt
-ruff check klaus tests scripts
-pytest
-python scripts/eval.py
+make check     # ruff, pytest, eval gate, console build, smoke tests, Docker checks, secret scan (CI runs this)
 ```
-
-`scripts/eval.py` runs a few demo-planner goals and prints success rate and latency. It does not call OpenAI, and it exits non-zero if any goal misses.
 
 One command runs everything the console depends on:
 
@@ -116,7 +150,7 @@ One command runs everything the console depends on:
 bash scripts/check_console.sh
 ```
 
-It creates `.venv` if missing, then runs ruff, pytest, the eval, `npm ci` + `tsc --noEmit` + `npm run build` in `web/`, and `scripts/smoke.py`. The smoke script starts the real server (`python -m klaus.web`) on a free port with the demo planner and a temp state dir, logs in over HTTP, drives the real WebSocket to `17 * 23 = 391`, sends bad JSON, drops a socket mid-goal, and checks `GET /` serves the built console. Nothing talks to OpenAI or Discord.
+It creates `.venv` if missing, then runs ruff, pytest, the eval gate, `npm ci` + `tsc --noEmit` + `npm run build` in `web/`, and `scripts/smoke.py`. The smoke script starts the real server (`python -m klaus.web`) on a free port with the demo planner and a temp state dir, logs in over HTTP, drives the real WebSocket to `17 * 23 = 391`, sends bad JSON, drops a socket mid-goal, and checks `GET /` serves the built console. Nothing talks to OpenAI or Discord.
 
 For the Discord bot and startup paths:
 
