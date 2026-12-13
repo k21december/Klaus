@@ -5,7 +5,7 @@ services:
       - "8000:8000"
     environment:
       KLAUS_OWNER_EMAIL: ${KLAUS_OWNER_EMAIL:-krish@localhost}
-      KLAUS_OWNER_PASSWORD: ${KLAUS_OWNER_PASSWORD:-change-me-now}
+      KLAUS_OWNER_PASSWORD: ${KLAUS_OWNER_PASSWORD:?set KLAUS_OWNER_PASSWORD in .env}
       PUBLIC_SIGNUPS: ${PUBLIC_SIGNUPS:-false}
       KLAUS_PLANNER: ${KLAUS_PLANNER:-auto}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -17,6 +17,13 @@ services:
       KLAUS_HOST: 0.0.0.0
     volumes:
       - klaus-state:/app/state
+    # The slim image has no curl, so the probe uses Python's urllib.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); raise SystemExit(json.load(r)['status'] != 'ok')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     restart: unless-stopped
 
 volumes:

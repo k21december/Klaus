@@ -6,7 +6,7 @@ state
 data
 logs
 projects
-web/node_modules
+**/node_modules
 web/dist
 **/__pycache__
 *.pyc
