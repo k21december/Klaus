@@ -71,7 +71,7 @@ Klaus's answer today is the tool outputs joined together (`_render`, `klaus/core
 ### What changed
 
 - Every worker action has a JSON Schema for its arguments and every worker has a `version` (`klaus/workers/base.py:78-91`). `describe()` is unchanged; `schemas()` is a new method with a permissive default, so a worker written before this phase still works.
-- `KlausAgent` validates arguments after the policy gate and before `run()` (`klaus/core/agent.py:266`). A failure becomes an `invalid_args` history entry naming the tool, action, field and expected type, and the action is not blocked (`agent.py:232`), so the planner can fix the call. OpenAIPlanner prints each action's schema in its prompt (`klaus/core/planner.py:362`).
+- `KlausAgent` validates arguments after the policy gate and before `run()` (`klaus/core/agent.py:266`). A failure becomes an `invalid_args` history entry naming the tool, action, field and expected type, and the action is not blocked (`agent.py:232`), so the planner can fix the call. OpenAIPlanner prints each action's schema in its prompt, one line per action (`klaus/core/planner.py:240`, `:380`).
 - Remote workers: `RemoteWorker` (`klaus/workers/remote.py:53`) forwards `run()` over HTTP. The app has register, heartbeat and deregister endpoints behind `KLAUS_WORKER_TOKEN` (`klaus/web/app.py:81`). The registry reaps silent remote workers (`klaus/core/registry.py:119`). `klaus worker` runs a built-in worker as its own process.
 - MCP client: `McpWorker` (`klaus/workers/mcp_worker.py:50`) wraps one stdio MCP server. Its tools become actions and their `inputSchema` becomes the action's schema. A FastMCP fixture server (`evals/fixtures/mcp_server.py`) backs three new eval tasks.
 - MCP server: `klaus mcp-serve` (`klaus/mcp_server.py`) lists the registry's workers as MCP tools, using the same policy-then-validate order as the agent.
@@ -98,7 +98,38 @@ An MCP server is third-party code that Klaus starts. What it gets: a minimal env
 ### Trade-offs
 
 - Strict schemas (`additionalProperties: false`) catch typos but reject harmless extra arguments a model might add. Each rejection costs one extra planner round.
-- Schemas in the prompt cost tokens. The catalog went from about 4.3k characters to about 7.9k even after switching to compact JSON (measured in `tool_catalog`; the token effect is in the history rows below).
+- Schemas in the prompt cost tokens. The catalog went from about 4.3k to about 8.0k characters. On the same 45 live tasks, tokens in rose from 287164 to 467542 (+63%) and cost from $0.031945 to $0.045946 for the whole 90-run suite.
 - Remote calls are not retried on transport errors (`remote.py:107`) because Klaus can't know they are idempotent. Phase 4's queue with idempotent task IDs is where retry belongs.
 - A call to a worker that died since its last heartbeat fails, for at most one timeout, until the reaper drops it.
 - `mcp` is pinned to 1.30.0 with starlette 0.41.3 because newer versions need a FastAPI upgrade. Upgrading FastAPI is a separate change.
+- Prompt format matters as much as content. The first version put schemas into the prompt as compact nested JSON. gpt-4o-mini then called a worker named `help` (st05_help failed 2/2) and the live suite fell to 73.3% on the old tasks. One line per action that names both worker and action fixed it (`planner.py:240`).
+
+### Numbers (results/history.md)
+
+| | before | after |
+|---|---|---|
+| live, same 45 tasks x2 (gpt-4o-mini, temp 0) | 75.6% | 82.2% |
+| live, whole after suite (48 tasks x2, incl. MCP) | n/a | [83.3%](results/2026-12-13-all-openai-phase2-after.json) |
+| live tokens in, same 45 tasks | 287164 | 467542 |
+| live $ cost, same 45 tasks | $0.031945 | $0.045946 |
+| mock (demo planner) | [25.0%](results/2026-12-13-mock-demo-phase2-before.json) (40 tasks) | [30.2%](results/2026-12-13-mock-demo-phase2-after.json) (43 tasks; the 40 old ones unchanged) |
+| MCP tasks | n/a | mock 3/3, live 6/6 |
+
+Read the live gain with care. Rerunning unchanged code gave 80.0% and then 75.6%, so single runs move by about 4 points. In the after run no call was rejected by validation, so the gain comes from the model reading clearer tool definitions, not from the retry path. The SIGKILL test drops a dead worker in at most timeout + 1 s, with a 2 s timeout in the test (`tests/test_heartbeat.py:158`).
+
+### Interview questions
+
+1. **Where exactly does argument validation run, and why there?**
+   In `KlausAgent._execute_step`, after the policy gate in the loop and before `worker.run()` (`klaus/core/agent.py:266`). After policy, so a non-owner never learns a host tool's argument shape. Before run, so a bad call never has side effects. In the agent, so in-process, remote and MCP workers all get the same check and the model sees one error format: tool, action, field, expected (`klaus/core/schema.py:44`).
+
+2. **A validation error doesn't block the action, but other errors do. Why?**
+   A tool error ("Outlook is down") means calling the same action again is pointless, so it's blocked. A validation error means the same action with different arguments will work, so blocking it would make the error useless (`agent.py:232`). An endless loop is prevented by `MAX_ITERATIONS`, which caps total steps.
+
+3. **How do you test the heartbeat timeout without sleeping 15 seconds?**
+   The registry takes a `clock` callable. The unit test passes a list-backed clock and moves it to 15.0 s (kept), then 15.1 s (dropped) (`tests/test_heartbeat.py:34`). The integration test then proves it for real: a live uvicorn app with a 2 s timeout, a real `klaus worker` process, SIGKILL, and `/api/workers` must lose it within 3 s (`tests/test_heartbeat.py:158`).
+
+4. **Why is reaping done on read instead of in a background thread?**
+   Each read (`list_all`, `snapshot`, `get`) calls `reap()` first (`klaus/core/registry.py:167`), so the dead-worker guarantee holds at the moment it matters: listing, planning, calling. A background thread would add a second timer to keep in step with the setting and a shutdown path, and it still wouldn't give a stronger guarantee. The cost is that a dead worker stays in memory until the next read, which is harmless.
+
+5. **What stops someone from registering a fake `utility` worker?**
+   Three things. Registration needs `KLAUS_WORKER_TOKEN`, compared with `hmac.compare_digest`, and it is refused outright when the token is unset (`klaus/web/app.py:81`, `klaus/workers/remote.py:41`). A remote worker can't take an in-process worker's name (409, `registry.py:80`), so it can't inherit `utility`'s non-owner allow-list. And remote and MCP workers are not on `PUBLIC_TOOLS`, so non-owners can't use them at all (`klaus/core/policy.py:25`).

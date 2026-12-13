@@ -265,6 +265,8 @@ Each server becomes an `McpWorker`: its tools become actions, and each tool's `i
 
 Dependency note: `mcp` 2.x and an unpinned `mcp` 1.30 both pull starlette 1.x, which FastAPI 0.115.6 can't use. `requirements.txt` pins `mcp==1.30.0` with `starlette==0.41.3` and `sse-starlette==3.0.3` (only the stdio transport is used).
 
+Measured (details and caveats in [results/history.md](results/history.md)): live gpt-4o-mini success on the same 45 tasks went from [75.6%](results/2026-12-13-all-openai-phase2-before.json) to 82.2% (from the task rows of [the after run](results/2026-12-13-all-openai-phase2-after.json), 83.3% with the MCP tasks). Input tokens rose 63% because of the schemas in the prompt. All 3 MCP tasks pass in the mock and live suites.
+
 Check: `bash scripts/check_p2.sh`.
 
 ## Layout

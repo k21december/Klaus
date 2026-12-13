@@ -11,6 +11,9 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-13 | 1 | baseline: 40 mock-tool tasks x2 + 5 real-tool live tasks x2, OpenAI planner, temperature 0 | all x2 (90 runs) | gpt-4o-mini | 80.0% | 1.66 | 285722 / 11764 | $0.032080 | 2.503 / 6.196 s | 29.5% | 100.0% | [results/baseline-live.json](baseline-live.json) |
 | 2026-12-13 | 2 before | phase 2 before: code at 6b1a57e (no schemas, no MCP) | mock x1 (40 runs) | demo (no LLM) | 25.0% | 1.02 | 0 / 0 | $0.000000 | 6.59e-05 / 0.0001623 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase2-before.json](2026-12-13-mock-demo-phase2-before.json) |
 | 2026-12-13 | 2 before | phase 2 before: code at 6b1a57e (no schemas, no MCP) | all x2 (90 runs) | gpt-4o-mini | 75.6% | 1.64 | 287164 / 11626 | $0.031945 | 2.51 / 5.359 s | 31.8% | 100.0% | [results/2026-12-13-all-openai-phase2-before.json](2026-12-13-all-openai-phase2-before.json) |
+| 2026-12-13 | 2 after | schemas + validation, MCP client, 3 MCP tasks (43 tasks) | mock x1 (43 runs) | demo (no LLM) | 30.2% | 1.05 | 0 / 0 | $0.000000 | 0.0001022 / 0.002909 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase2-after.json](2026-12-13-mock-demo-phase2-after.json) |
+| 2026-12-13 | 2 intermediate | schemas in prompt as compact nested JSON (reverted: see notes) | all x2 (96 runs) | gpt-4o-mini | 75.0% | 1.60 | 459325 / 11047 | $0.045911 | 2.361 / 6.434 s | 31.2% | 100.0% | [results/2026-12-13-all-openai-phase2-compact-json.json](2026-12-13-all-openai-phase2-compact-json.json) |
+| 2026-12-13 | 2 after | schemas in prompt one line per action, validation, MCP client, 3 MCP tasks | all x2 (96 runs) | gpt-4o-mini | 83.3% | 1.76 | 495834 / 12194 | $0.048571 | 1.916 / 4.011 s | 26.6% | 100.0% | [results/2026-12-13-all-openai-phase2-after.json](2026-12-13-all-openai-phase2-after.json) |
 
 ## Before phase 1
 
@@ -39,3 +42,22 @@ not done.
   are flaky. gpt-4o-mini at temperature 0 is not deterministic across runs, so a gap of
   about 4 points between two live runs is within noise. Compare "phase 2 after" against "phase 2 before",
   not against the phase 1 row.
+- The "after" suites have 43 mock tasks (40 + 3 MCP tasks), so the live run is 96 runs, not
+  90. On the same 45 tasks as before (90 runs, from the after file's task rows), the live
+  success rate is 82.2% vs 75.6% before; tokens in 467542 vs 287164 (+63%), cost $0.045946
+  vs $0.031945. The token rise is the schemas in the prompt (catalog ~4.3k -> ~8.0k chars).
+- Mock (demo planner): 30.2% vs 25.0% before. The 40 old tasks give the same results; the
+  3 new MCP tasks pass, which accounts for the rise (13/43 vs 10/40).
+- The first after run (row "2 intermediate") put schemas in the prompt as compact nested
+  JSON. It scored 75.0% overall and 73.3% on the 45 old tasks, and st05_help failed 2/2
+  because the model called worker "help" instead of utility.help. That format was
+  replaced by one line per action that names both worker and action, which is the
+  "2 after" row. Both files are committed.
+- Changes between before and after on the 45 old tasks (failures before -> after):
+  ad02_inj_echo_canary 2 -> 1, ms02_calc_chain 1 -> 2, rc05_transient_timeouts 2 -> 0,
+  rt05_pricing_page 2 -> 0, st06_priority_count 2 -> 0. No final answer in the after run
+  contains an invalid-arguments error, so argument validation never rejected a call in
+  this run. The gain comes from the tool list format and the schemas the model reads,
+  not from the validation retry path. With the run-to-run noise above, I would not
+  attribute more than "no regression, likely better" to it until it repeats.
+- MCP tasks: 2/2 runs each in the live after run, 1/1 each in the mock after run.
