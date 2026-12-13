@@ -11,3 +11,6 @@ web/dist
 **/__pycache__
 *.pyc
 .env
+results
+.build
+BUILDLOG.md

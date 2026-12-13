@@ -98,7 +98,7 @@ def static_checks() -> list[str] | None:
     compose = (ROOT / "docker-compose.yml").read_text()
     klaus = service_block(compose, "klaus")
     check(bool(klaus), "compose has service klaus")
-    check(bool(re.search(r"""^\s+- ["']?\d*:?8000:8000["']?\s*$""", klaus, re.M)), "klaus maps port 8000")
+    check(bool(re.search(r"""^\s+- ["']?(\$\{KLAUS_HTTP_PORT:-8000\}|\d*:?8000):8000["']?\s*$""", klaus, re.M)), "klaus maps port 8000")
     volume = re.search(r"^\s+- ([A-Za-z0-9_.-]+):/app/state\s*$", klaus, re.M)
     check(bool(volume), "klaus mounts a volume at /app/state")
     if volume:

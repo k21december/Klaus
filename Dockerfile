@@ -18,7 +18,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY klaus ./klaus
 COPY outlook_worker ./outlook_worker
 COPY scripts ./scripts
-COPY README.md .
+COPY evals ./evals
+COPY README.md pyproject.toml ./
+# Installs the `klaus` CLI (run, eval); deps already come from requirements.txt.
+RUN pip install --no-cache-dir --no-deps -e .
 COPY --from=web /src/dist ./web/dist
 RUN mkdir -p /app/state
 EXPOSE 8000
