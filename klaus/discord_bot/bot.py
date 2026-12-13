@@ -260,6 +260,7 @@ def klausify(raw: str) -> str:
 # Discord events
 # ---------------------------------------------------------------------------
 
+ERROR_REPLY = "Sorry, something went wrong on my side. The details are in the bot log."
 OWNER_ONLY_REPLY = "Outlook and other host tools are only available to the owner of this Klaus."
 
 
@@ -284,7 +285,8 @@ async def on_ready() -> None:
 @client.event
 async def on_message(message: discord.Message) -> None:
     """Handle incoming messages."""
-    if message.author == client.user:
+    # Ignore every bot, including ourselves, so two bots can't loop on each other.
+    if message.author.bot or message.author == client.user:
         return
 
     text = message.content.strip()
@@ -342,11 +344,10 @@ async def on_message(message: discord.Message) -> None:
             # Split long results across multiple messages.
             for i in range(0, len(result), 1900):
                 await message.channel.send(result[i : i + 1900])
-        except Exception as exc:
+        except Exception:
+            # Full error goes to the log only; exception text can hold paths or secrets.
             log.exception("Agentic goal failed.")
-            await message.channel.send(
-                f"Ran into a problem:\n```{str(exc)[:1500]}```"
-            )
+            await message.channel.send(ERROR_REPLY)
         return
 
     await message.channel.send(
@@ -367,10 +368,9 @@ def main() -> None:
     )
     token = config.get("DISCORD_TOKEN")
     if not token:
+        # SystemExit(str) prints one line to stderr and exits 1, no traceback.
         raise SystemExit(
-            "DISCORD_TOKEN is not set. Add it to .env or the environment, "
-            "then run: python -m klaus.discord_bot.bot\n"
-            "The web console does not need Discord: python -m klaus.web"
+            "DISCORD_TOKEN is not set; add it to .env (the web console does not need it)."
         )
     if not config.get("OPENAI_API_KEY"):
         log.warning(

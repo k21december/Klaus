@@ -382,7 +382,7 @@ def discord(tmp_path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     def say(author_id: int, text: str) -> list[str]:
         channel = _Channel()
         message = SimpleNamespace(
-            author=SimpleNamespace(id=author_id), content=text, channel=channel
+            author=SimpleNamespace(id=author_id, bot=False), content=text, channel=channel
         )
         asyncio.run(bot.on_message(message))
         return channel.sent
