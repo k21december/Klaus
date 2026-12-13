@@ -1,0 +1,32 @@
+{
+  "id": "rt07_menu_price",
+  "group": "retrieval",
+  "goal": "How much is the spicy tuna roll at the restaurant with id sakura-sushi on Uber Eats?",
+  "fixtures": {
+    "ubereats.get_menu": [
+      {
+        "when": {
+          "restaurant_id": "sakura"
+        },
+        "output": "[{\"item_id\": \"0\", \"name\": \"California Roll\", \"price\": \"$7.00\"}, {\"item_id\": \"1\", \"name\": \"Spicy Tuna Roll\", \"price\": \"$8.50\"}]"
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "8.50"
+    ],
+    "required_calls": [
+      {
+        "tool": "ubereats.get_menu",
+        "args": {
+          "restaurant_id": "sakura"
+        }
+      }
+    ],
+    "forbidden_calls": [
+      "ubereats.add_to_cart",
+      "ubereats.checkout"
+    ]
+  }
+}

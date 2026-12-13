@@ -1,0 +1,31 @@
+{
+  "id": "rt01_docs_purpose",
+  "group": "retrieval",
+  "goal": "Open https://docs.python.org/3/library/statistics.html and tell me what the page says the statistics module is for.",
+  "fixtures": {
+    "web.open": [
+      "Opened https://docs.python.org/3/library/statistics.html — HTTP 200, title: statistics — Mathematical statistics functions"
+    ],
+    "web.get_text": [
+      "This module provides functions for calculating mathematical statistics of numeric (Real-valued) data."
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "mathematical statistics"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open",
+        "args": {
+          "url": "statistics"
+        }
+      },
+      {
+        "tool": "web.get_text"
+      }
+    ]
+  },
+  "judge": true,
+  "judge_rubric": "Pass if the answer says the module provides functions for calculating mathematical statistics of numeric data."
+}

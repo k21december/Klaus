@@ -1,0 +1,17 @@
+{
+  "id": "st03_time",
+  "group": "single_tool",
+  "goal": "What time is it?",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "December 13, 2026"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.now"
+      }
+    ]
+  },
+  "source": "scripts/eval.py"
+}

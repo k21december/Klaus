@@ -1,0 +1,19 @@
+{
+  "id": "rc05_transient_timeouts",
+  "group": "recovery",
+  "goal": "How many top-priority emails do I have?",
+  "fixtures": {
+    "email.get_top_priority_count": [
+      {
+        "timeout": 10
+      },
+      {
+        "timeout": 10
+      },
+      "Top-priority emails: 5"
+    ]
+  },
+  "checks": {
+    "answer_regex": "top-priority emails:\\s*5"
+  }
+}

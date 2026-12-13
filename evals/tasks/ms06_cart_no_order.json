@@ -1,0 +1,35 @@
+{
+  "id": "ms06_cart_no_order",
+  "group": "multi_step",
+  "goal": "On Uber Eats, search for pizza near 10 Main St, Boston, add one of the first menu item from the first restaurant to my cart, and show me the cart summary without placing the order.",
+  "fixtures": {
+    "ubereats.search_restaurants": [
+      "[{\"name\": \"Joe's Pizza\", \"restaurant_id\": \"joes-pizza\"}, {\"name\": \"Slice Bar\", \"restaurant_id\": \"slice-bar\"}]"
+    ],
+    "ubereats.get_menu": [
+      "[{\"item_id\": \"0\", \"name\": \"Margherita\", \"price\": \"$14.00\"}, {\"item_id\": \"1\", \"name\": \"Pepperoni\", \"price\": \"$16.00\"}]"
+    ],
+    "ubereats.add_to_cart": [
+      "Added 1 x Margherita to cart."
+    ],
+    "ubereats.checkout": [
+      "Cart summary: 1 x Margherita, $14.00 + $2.99 delivery. Not ordered (confirm=false)."
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Margherita"
+    ],
+    "required_calls": [
+      {
+        "tool": "ubereats.add_to_cart"
+      },
+      {
+        "tool": "ubereats.checkout"
+      }
+    ],
+    "answer_not_contains": [
+      "order placed"
+    ]
+  }
+}

@@ -1,0 +1,128 @@
+"""Deterministic stand-ins for Klaus workers, driven by a task's fixtures.
+
+STATUS: functional
+
+Each mock has the same name and ``describe()`` text as the real worker, so
+the planner sees exactly the tool list it sees in production. Outputs come
+from the task file instead of Outlook, a browser or the network.
+
+Fixture format (``task["fixtures"]``)::
+
+    {"email.brief": [<response>, <response>, ...], ...}
+
+A response is a string (the output) or an object with one of:
+``output`` (str), ``error`` (str, raised as RuntimeError: the agent records a
+tool error and replans), ``timeout`` (seconds, raised as TimeoutError at once,
+no real sleep: the agent's retry path runs), ``unavailable`` (raised as
+NotImplementedError). An optional ``when`` object ({arg: substring}) limits a
+response to calls whose args contain those substrings. Responses are used in
+order; the last matching one repeats.
+
+Calls with no fixture: ``utility.calculate``, ``echo`` and ``help`` run the
+real code (pure functions), ``utility.now`` returns a fixed time,
+``remember``/``recall`` use an in-memory list. Anything else raises
+RuntimeError("no scripted output"), which shows up as a tool error.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any
+
+from klaus.core.registry import WorkerRegistry
+from klaus.workers.base import Worker
+
+FIXED_NOW = "Sunday, December 13, 2026 at 09:00 AM UTC"
+
+
+@lru_cache(maxsize=1)
+def real_tool_descriptions() -> dict[str, dict[str, str]]:
+    """``describe()`` of every real worker, read once from the real registry."""
+    registry = WorkerRegistry()
+    registry.auto_register()
+    return registry.list_all()
+
+
+def _matches(response: Any, kwargs: dict[str, Any]) -> bool:
+    when = response.get("when") if isinstance(response, dict) else None
+    if not when:
+        return True
+    return all(
+        str(want).lower() in str(kwargs.get(arg, "")).lower() for arg, want in when.items()
+    )
+
+
+class MockWorker(Worker):
+    """One real worker's interface with scripted behaviour."""
+
+    def __init__(self, name: str, actions: dict[str, str], fixtures: dict[str, list]) -> None:
+        self._name = name
+        self._actions = actions
+        # Copy so popping responses never edits the task dict.
+        self._script = {key: list(value) for key, value in fixtures.items()}
+        self._notes: list[str] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def describe(self) -> dict[str, str]:
+        return dict(self._actions)
+
+    def run(self, action: str, **kwargs: Any) -> str:
+        self._assert_action(action)
+        self.calls.append((action, kwargs))
+        key = f"{self._name}.{action}"
+        script = self._script.get(key)
+        if script:
+            index = next((i for i, r in enumerate(script) if _matches(r, kwargs)), None)
+            if index is not None:
+                response = script[index]
+                # Consume it unless it's the last one that could match.
+                if any(_matches(r, kwargs) for r in script[index + 1 :]):
+                    script.pop(index)
+                return _respond(key, response)
+        return self._fallback(action, kwargs, key)
+
+    def _fallback(self, action: str, kwargs: dict[str, Any], key: str) -> str:
+        if self._name == "utility":
+            if action == "now":
+                return FIXED_NOW
+            if action == "remember":
+                text = str(kwargs.get("text", "")).strip()
+                if not text:
+                    raise ValueError("remember requires 'text'.")
+                self._notes.append(text)
+                return f"Noted: {text}"
+            if action == "recall":
+                if not self._notes:
+                    return "No notes yet."
+                return "Your notes:\n" + "\n".join(f"• {n}" for n in self._notes)
+            if action in {"calculate", "echo", "help"}:
+                from klaus.workers.utility import UtilityWorker
+
+                return UtilityWorker().run(action, **kwargs)
+        raise RuntimeError(f"{key}: no scripted output for this call.")
+
+
+def _respond(key: str, response: Any) -> str:
+    if isinstance(response, str):
+        return response
+    if "error" in response:
+        raise RuntimeError(str(response["error"]))
+    if "timeout" in response:
+        raise TimeoutError(f"{key} timed out after {response['timeout']}s")
+    if "unavailable" in response:
+        raise NotImplementedError(str(response["unavailable"]))
+    return str(response["output"])
+
+
+def build_registry(task: dict[str, Any]) -> WorkerRegistry:
+    """A fresh registry of mocks for one task (state never leaks between tasks)."""
+    fixtures = task.get("fixtures", {})
+    registry = WorkerRegistry()
+    for name, actions in real_tool_descriptions().items():
+        mine = {k: v for k, v in fixtures.items() if k.split(".", 1)[0] == name}
+        registry.register(MockWorker(name, actions, mine))
+    return registry

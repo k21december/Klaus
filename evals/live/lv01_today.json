@@ -1,0 +1,17 @@
+{
+  "id": "lv01_today",
+  "group": "single_tool",
+  "goal": "What is today's date?",
+  "checks": {
+    "answer_regex": "20\\d\\d",
+    "required_calls": [
+      {
+        "tool": "utility.now"
+      }
+    ]
+  },
+  "real_workers": [
+    "utility",
+    "web"
+  ]
+}

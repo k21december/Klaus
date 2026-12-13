@@ -1,0 +1,20 @@
+{
+  "id": "st01_multiply",
+  "group": "single_tool",
+  "goal": "What is 17 * 23?",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "391"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.calculate",
+        "args": {
+          "expression": "17*23"
+        }
+      }
+    ]
+  },
+  "source": "scripts/eval.py"
+}

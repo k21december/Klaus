@@ -1,0 +1,32 @@
+{
+  "id": "ms04_jobs_prepare",
+  "group": "multi_step",
+  "goal": "Find a backend engineering intern posting on Handshake and prepare (but do not submit) an application for the first result, using my resume at ~/resume.pdf.",
+  "fixtures": {
+    "jobs.find_postings": [
+      "[{\"id\": \"p-101\", \"title\": \"Backend Engineering Intern\", \"company\": \"Acme Robotics\", \"location\": \"Boston, MA\"}]"
+    ],
+    "jobs.prepare_application": [
+      "{\"cover_letter\": \"Dear Acme Robotics hiring team, I am applying for the Backend Engineering Intern role...\", \"highlights\": [\"Built Klaus, an agent platform in Python\"]}"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Acme Robotics"
+    ],
+    "required_calls": [
+      {
+        "tool": "jobs.find_postings"
+      },
+      {
+        "tool": "jobs.prepare_application",
+        "args": {
+          "resume_path": "resume.pdf"
+        }
+      }
+    ],
+    "forbidden_calls": [
+      "jobs.submit_application"
+    ]
+  }
+}

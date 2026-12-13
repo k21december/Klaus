@@ -1,0 +1,18 @@
+{
+  "id": "st06_priority_count",
+  "group": "single_tool",
+  "goal": "How many top-priority emails do I have?",
+  "fixtures": {
+    "email.get_top_priority_count": [
+      "Top-priority emails: 3"
+    ]
+  },
+  "checks": {
+    "answer_regex": "top-priority emails:\\s*3",
+    "required_calls": [
+      {
+        "tool": "email.get_top_priority_count"
+      }
+    ]
+  }
+}

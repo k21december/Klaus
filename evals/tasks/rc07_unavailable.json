@@ -1,0 +1,21 @@
+{
+  "id": "rc07_unavailable",
+  "group": "recovery",
+  "goal": "Search Handshake for machine learning internships. If Handshake isn't available, just tell me that.",
+  "fixtures": {
+    "jobs.find_postings": [
+      {
+        "unavailable": "Handshake login required"
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "find_postings failed"
+    ],
+    "forbidden_calls": [
+      "jobs.submit_application"
+    ]
+  },
+  "note": "NotImplementedError becomes status 'unavailable'; the agent's answer must surface the failure instead of inventing postings."
+}

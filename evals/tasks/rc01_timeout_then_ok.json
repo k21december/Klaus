@@ -1,0 +1,26 @@
+{
+  "id": "rc01_timeout_then_ok",
+  "group": "recovery",
+  "goal": "Open https://status.example.com and tell me what the status page says.",
+  "fixtures": {
+    "web.open": [
+      {
+        "timeout": 30
+      },
+      "Opened https://status.example.com — HTTP 200, title: Status"
+    ],
+    "web.get_text": [
+      "All systems operational. Last incident: none in 90 days."
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "All systems operational"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open"
+      }
+    ]
+  }
+}

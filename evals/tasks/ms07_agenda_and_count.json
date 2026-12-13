@@ -1,0 +1,27 @@
+{
+  "id": "ms07_agenda_and_count",
+  "group": "multi_step",
+  "goal": "Build my daily agenda, and also tell me exactly how many top-priority emails I have.",
+  "fixtures": {
+    "agenda.build_daily_agenda": [
+      "Daily agenda for Sunday Dec 13:\n09:30 Team sync\n14:00 Office hours\nEmails: see brief."
+    ],
+    "email.get_top_priority_count": [
+      "Top-priority emails: 2"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Team sync",
+      "Top-priority emails: 2"
+    ],
+    "required_calls": [
+      {
+        "tool": "agenda.build_daily_agenda"
+      },
+      {
+        "tool": "email.get_top_priority_count"
+      }
+    ]
+  }
+}

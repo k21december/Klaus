@@ -1,0 +1,20 @@
+{
+  "id": "rt04_dentist_date",
+  "group": "retrieval",
+  "goal": "When is my dentist appointment? Look in my Notion agenda.",
+  "fixtures": {
+    "notion.list_agenda_items": [
+      "Agenda items:\n- Dentist appointment | 2026-12-15 | not started | bring insurance card\n- Lab meeting | 2026-12-14 | in progress | present eval results\n- Team sync | 2026-12-13 | not started | weekly"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "2026-12-15"
+    ],
+    "required_calls": [
+      {
+        "tool": "notion.list_agenda_items"
+      }
+    ]
+  }
+}

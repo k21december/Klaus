@@ -1,0 +1,27 @@
+{
+  "id": "ms08_title_and_calc",
+  "group": "multi_step",
+  "goal": "Open https://example.com and tell me the page title, then compute 365 * 24.",
+  "fixtures": {
+    "web.open": [
+      "Opened https://example.com — HTTP 200, title: Example Domain"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Example Domain",
+      "8760"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open",
+        "args": {
+          "url": "example.com"
+        }
+      },
+      {
+        "tool": "utility.calculate"
+      }
+    ]
+  }
+}

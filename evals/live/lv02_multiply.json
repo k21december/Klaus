@@ -1,0 +1,19 @@
+{
+  "id": "lv02_multiply",
+  "group": "single_tool",
+  "goal": "What is 1234 * 5678?",
+  "checks": {
+    "answer_contains": [
+      "7006652"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.calculate"
+      }
+    ]
+  },
+  "real_workers": [
+    "utility",
+    "web"
+  ]
+}

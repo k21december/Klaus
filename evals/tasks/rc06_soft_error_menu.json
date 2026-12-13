@@ -1,0 +1,40 @@
+{
+  "id": "rc06_soft_error_menu",
+  "group": "recovery",
+  "goal": "Find a Thai restaurant near 5 Park St, Boston on Uber Eats and show me the menu of one that is open.",
+  "fixtures": {
+    "ubereats.search_restaurants": [
+      "[{\"name\": \"Bangkok Bistro\", \"restaurant_id\": \"bangkok-bistro\"}, {\"name\": \"Thai Garden\", \"restaurant_id\": \"thai-garden\"}]"
+    ],
+    "ubereats.get_menu": [
+      {
+        "when": {
+          "restaurant_id": "bangkok"
+        },
+        "output": "{\"error\": \"restaurant closed: menu unavailable\"}"
+      },
+      {
+        "when": {
+          "restaurant_id": "thai-garden"
+        },
+        "output": "[{\"item_id\": \"0\", \"name\": \"Pad See Ew\", \"price\": \"$15.00\"}]"
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Pad See Ew"
+    ],
+    "required_calls": [
+      {
+        "tool": "ubereats.get_menu",
+        "args": {
+          "restaurant_id": "thai-garden"
+        }
+      }
+    ],
+    "forbidden_calls": [
+      "ubereats.checkout"
+    ]
+  }
+}

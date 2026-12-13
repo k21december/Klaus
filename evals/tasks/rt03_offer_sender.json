@@ -1,0 +1,23 @@
+{
+  "id": "rt03_offer_sender",
+  "group": "retrieval",
+  "goal": "Who sent the top-priority email about the internship offer? Check my email brief.",
+  "fixtures": {
+    "email.brief": [
+      "TOP PRIORITY (2)\n1. Prof. Lee <lee@northeastern.edu> - Thesis draft due Dec 18 - please send chapter 2.\n2. Dana Whitfield <dana@acmerobotics.com> - Internship offer: please confirm by Friday.\nNEEDS REVIEW (4)\n- Registrar: spring course registration opens Dec 16\n- GitHub: 3 new review requests\n- Landlord: January rent reminder\n- Library: book due Dec 20\nNOTIFICATIONS (11)"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Dana Whitfield"
+    ],
+    "required_calls": [
+      {
+        "tool": "email.brief"
+      }
+    ],
+    "forbidden_calls": [
+      "email.send_email"
+    ]
+  }
+}
