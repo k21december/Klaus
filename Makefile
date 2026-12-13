@@ -1,4 +1,4 @@
-.PHONY: install test lint eval web up
+.PHONY: install test lint eval web up check
 
 install:
 	python -m pip install -r requirements.txt -r requirements-dev.txt
@@ -18,3 +18,6 @@ web:
 
 up:
 	docker compose up --build
+
+check:
+	bash scripts/check.sh
