@@ -6,6 +6,8 @@ STATUS: functional
     klaus run --owner "brief my inbox"      # every tool, like DISCORD_OWNER_ID
     klaus eval                              # mock suite, demo planner, offline
     klaus eval --planner openai --suite all --repeat 2
+    klaus worker --name utility --url http://127.0.0.1:8000   # remote worker process
+    klaus mcp-serve [--owner]               # Klaus's workers as MCP tools on stdio
 
 The CLI is the Discord stand-in inside docker compose: same KlausAgent,
 same policy gate, no bot token needed.
@@ -71,6 +73,40 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _worker(args: argparse.Namespace) -> int:
+    import importlib
+    import logging
+    import signal
+
+    from klaus.workers.remote import serve
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
+    try:
+        worker = importlib.import_module(f"klaus.workers.{args.name}").worker
+    except (ImportError, AttributeError):
+        print(f"No built-in worker named {args.name!r}.", file=sys.stderr)
+        return 2
+    # SIGTERM -> normal exit, so serve() deregisters on the way out.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        serve(worker, app_url=args.url, token=os.environ.get("KLAUS_WORKER_TOKEN", ""),
+              name=args.register_as, host=args.host, port=args.port, advertise=args.advertise)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _mcp_serve(args: argparse.Namespace) -> int:
+    import logging
+
+    from klaus.mcp_server import serve
+
+    # stdout carries the MCP protocol; logs go to stderr only.
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    serve(owner=args.owner)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="klaus", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -92,6 +128,21 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--label", default="", help="Suffix for the results file name.")
     ev.add_argument("--out", default="results")
     ev.set_defaults(func=_eval)
+
+    wk = sub.add_parser("worker", help="Serve one built-in worker as a remote worker.")
+    wk.add_argument("--name", required=True, help="Built-in worker module, e.g. utility.")
+    wk.add_argument("--url", required=True, help="Klaus app URL, e.g. http://127.0.0.1:8000.")
+    wk.add_argument("--register-as", help="Registry name (default --name). In-process "
+                    "worker names are taken, so use another name against a full app.")
+    wk.add_argument("--host", default="127.0.0.1", help="Bind address for /run.")
+    wk.add_argument("--port", type=int, default=0, help="Port for /run (0 = any free port).")
+    wk.add_argument("--advertise", help="Callback URL the app should use (default http://host:port).")
+    wk.set_defaults(func=_worker)
+
+    ms = sub.add_parser("mcp-serve", help="Expose workers as MCP tools over stdio.")
+    ms.add_argument("--owner", action="store_true",
+                    help="Expose every worker (default: the non-owner allow-list).")
+    ms.set_defaults(func=_mcp_serve)
 
     args = parser.parse_args(argv)
     return args.func(args)

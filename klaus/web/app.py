@@ -32,6 +32,7 @@ from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.history import TaskHistory
 from klaus.core.policy import policy_for, tool_allowed
+from klaus.core.schema import SchemaError, check_schema
 from klaus.core.coerce import coerce_bool
 from klaus.web.auth import (
     MIN_SIGNUP_PASSWORD,
@@ -45,6 +46,7 @@ from klaus.web.auth import (
     verify_password,
 )
 from klaus.web.runner import execute_goal
+from klaus.workers.remote import RemoteWorker, bearer, token_ok
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +64,31 @@ _NO_UI = {
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=8, max_length=200)
+
+
+class WorkerRegistration(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    version: str = Field(default="1", max_length=40)
+    url: str = Field(pattern=r"^https?://[^\s]+$", max_length=500)
+    actions: dict[str, str] = Field(min_length=1, max_length=100)
+    schemas: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class WorkerHeartbeat(BaseModel):
+    health: dict[str, str] = Field(default_factory=dict)
+
+
+def _require_worker_token(request: Request) -> str:
+    """Remote-worker endpoints need ``KLAUS_WORKER_TOKEN``; unset means disabled."""
+    expected = config.get("KLAUS_WORKER_TOKEN") or ""
+    if not expected:
+        raise HTTPException(
+            status_code=403,
+            detail="Remote workers are disabled: set KLAUS_WORKER_TOKEN on the Klaus app.",
+        )
+    if not token_ok(bearer(request.headers.get("authorization")), expected):
+        raise HTTPException(status_code=401, detail="Bad worker token.")
+    return expected
 
 
 class SignupIn(BaseModel):
@@ -343,6 +370,49 @@ def create_app(
             "integrations": config.runtime_info(),
             "workers": _present_workers(agent_obj.registry.snapshot(), user),
         }
+
+    @app.post("/api/workers/register")
+    def register_worker(body: WorkerRegistration, request: Request) -> dict[str, Any]:
+        token = _require_worker_token(request)
+        unknown = set(body.schemas) - set(body.actions)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Schemas for unknown actions: {sorted(unknown)}")
+        try:
+            for schema in body.schemas.values():
+                check_schema(schema)
+        except SchemaError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid schema: {exc.message}") from None
+        registry = _agent(request).registry
+        worker = RemoteWorker(body.name, body.url, token, body.actions, body.schemas, body.version)
+        try:
+            registry.register_remote(worker)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        timeout = registry.heartbeat_timeout
+        # Interval = timeout / 3: a worker can miss two beats before it is dropped.
+        return {"registered": body.name, "heartbeat_interval": timeout / 3, "timeout": timeout}
+
+    @app.post("/api/workers/{name}/heartbeat")
+    def worker_heartbeat(name: str, body: WorkerHeartbeat, request: Request) -> dict[str, Any]:
+        _require_worker_token(request)
+        registry = _agent(request).registry
+        if not registry.heartbeat(name):
+            raise HTTPException(status_code=404, detail="Unknown worker; register again.")
+        if body.health:
+            worker = registry.get(name)
+            if isinstance(worker, RemoteWorker):
+                worker.last_health = {
+                    "status": body.health.get("status", "ok")[:20],
+                    "detail": body.health.get("detail", "")[:300],
+                }
+        return {"ok": True}
+
+    @app.delete("/api/workers/{name}")
+    def deregister_worker(name: str, request: Request) -> dict[str, Any]:
+        _require_worker_token(request)
+        if not _agent(request).registry.deregister(name):
+            raise HTTPException(status_code=404, detail="No remote worker with that name.")
+        return {"ok": True}
 
     @app.get("/api/tasks")
     def tasks(request: Request, limit: int = 40) -> dict[str, Any]:

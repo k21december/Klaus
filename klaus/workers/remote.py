@@ -234,3 +234,4 @@ def serve(
         except httpx.HTTPError:
             pass  # the reaper drops us anyway
         server.shutdown()
+        server.server_close()
