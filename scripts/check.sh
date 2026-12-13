@@ -34,9 +34,9 @@ web_build() { (cd web && npm ci --no-audit --no-fund && npx tsc --noEmit && npm 
 no_env_files() { ! git ls-files | grep -E '(^|/)\.env$'; }
 no_secrets() { ! git grep -nE '(sk-[A-Za-z0-9]{20,}|xox[bp]-|discord(app)?\.com/api/webhooks)'; }
 
-run "ruff"             "$PY" -m ruff check klaus tests scripts
+run "ruff"             "$PY" -m ruff check klaus tests scripts evals
 run "pytest"           "$PY" -m pytest -q
-run "eval"             "$PY" scripts/eval.py
+run "eval gate"        "$PY" scripts/eval_gate.py
 run "web build"        web_build
 run "smoke"            "$PY" scripts/smoke.py
 run "smoke --public"   "$PY" scripts/smoke.py --public

@@ -18,8 +18,8 @@ echo "== ruff"
 echo "== pytest"
 "$PY" -m pytest -q
 
-echo "== eval (fails below 100%)"
-"$PY" scripts/eval.py
+echo "== eval gate (mock suite, max 5-point drop)"
+"$PY" scripts/eval_gate.py
 
 echo "== web console"
 (

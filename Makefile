@@ -1,17 +1,21 @@
-.PHONY: install test lint eval web up check
+.PHONY: install test lint eval gate web up check
 
 install:
 	python -m pip install -r requirements.txt -r requirements-dev.txt
+	python -m pip install --no-deps -e .
 	cd web && npm install
 
 test:
 	pytest
 
 lint:
-	ruff check klaus tests scripts
+	ruff check klaus tests scripts evals
 
 eval:
-	python scripts/eval.py
+	klaus eval
+
+gate:
+	python scripts/eval_gate.py
 
 web:
 	bash scripts/start_local.sh
