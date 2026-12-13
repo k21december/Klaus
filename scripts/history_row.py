@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Print one results/history.md row from a results JSON, so numbers are never hand-copied.
 
-Usage: python scripts/history_row.py results/baseline-live.json "<phase>" "<change>"
+Usage: python scripts/history_row.py results/baseline-live.json "<phase>" "<change>" [--append]
+
+--append inserts the row after the last row of the table in results/history.md.
 """
 
 from __future__ import annotations
@@ -28,5 +30,15 @@ def row(path: str, phase: str, change: str) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def append(line: str, history: Path = Path("results/history.md")) -> None:
+    lines = history.read_text().splitlines()
+    last = max(i for i, text in enumerate(lines) if text.startswith("| 20"))
+    lines.insert(last + 1, line)
+    history.write_text("\n".join(lines) + "\n")
+
+
 if __name__ == "__main__":
-    print(row(*sys.argv[1:4]))
+    line = row(*sys.argv[1:4])
+    print(line)
+    if "--append" in sys.argv[4:]:
+        append(line)
