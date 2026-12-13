@@ -1,0 +1,101 @@
+"""``klaus`` command line: run one goal, or run the eval suite.
+
+STATUS: functional
+
+    klaus run "What is 17 * 23?"            # non-owner policy (utility, templates)
+    klaus run --owner "brief my inbox"      # every tool, like DISCORD_OWNER_ID
+    klaus eval                              # mock suite, demo planner, offline
+    klaus eval --planner openai --suite all --repeat 2
+
+The CLI is the Discord stand-in inside docker compose: same KlausAgent,
+same policy gate, no bot token needed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+
+def _run(args: argparse.Namespace) -> int:
+    from klaus.core.agent import KlausAgent
+    from klaus.core.policy import policy_for
+
+    if args.planner:
+        os.environ["KLAUS_PLANNER"] = args.planner
+    agent = KlausAgent()
+    print(agent.handle_goal(args.goal, tool_policy=policy_for(args.owner)))
+    return 0
+
+
+def _eval(args: argparse.Namespace) -> int:
+    from evals import runner
+    from klaus.core.planner import DemoPlanner, OpenAIPlanner
+
+    model = args.model or os.environ.get("KLAUS_EVAL_MODEL") or "gpt-4o-mini"
+    budget = float(os.environ.get("KLAUS_EVAL_BUDGET_USD") or 2)
+    judge = None
+    if args.planner == "openai":
+        if not os.environ.get("OPENAI_API_KEY"):
+            print("klaus eval --planner openai needs OPENAI_API_KEY.", file=sys.stderr)
+            return 2
+        from evals.scorer import openai_judge
+
+        planner = OpenAIPlanner(model=model, temperature=0)
+        judge = openai_judge()
+    else:
+        planner = DemoPlanner()
+
+    suites = ["mock", "live"] if args.suite == "all" else [args.suite]
+    tasks = [t for s in suites for t in runner.load_tasks(s, args.tasks)]
+    if not tasks:
+        print(f"No tasks match {args.tasks!r}.", file=sys.stderr)
+        return 2
+
+    def progress(row: dict) -> None:
+        mark = "ok  " if row["success"] else "FAIL"
+        print(f"{mark} {row['id']:<44} steps={row['steps']} "
+              f"tok={row['tokens_in']}/{row['tokens_out']} {row['latency_s']:.2f}s", flush=True)
+
+    report = runner.run_eval(
+        tasks, planner, repeat=args.repeat, budget_usd=budget, judge=judge,
+        meta={"suite": args.suite, "date": __import__("datetime").date.today().isoformat(),
+              "git_sha": runner.git_sha(), "tasks_glob": args.tasks},
+        progress=progress,
+    )
+    path = runner.write_report(report, Path(args.out), args.suite, planner.name, args.label)
+    print(runner.markdown(report))
+    print(f"wrote {path} and {path.with_suffix('.md')}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="klaus", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="Run one goal and print the answer.")
+    run.add_argument("goal")
+    run.add_argument("--owner", action="store_true", help="Use the owner policy (all tools).")
+    run.add_argument("--planner", choices=("auto", "demo", "openai"),
+                     help="Override KLAUS_PLANNER for this run.")
+    run.set_defaults(func=_run)
+
+    ev = sub.add_parser("eval", help="Run the eval suite and write results/.")
+    ev.add_argument("--planner", choices=("demo", "openai"), default="demo")
+    ev.add_argument("--model", help="OpenAI model (default KLAUS_EVAL_MODEL or gpt-4o-mini).")
+    ev.add_argument("--suite", choices=("mock", "live", "all"), default="mock",
+                    help="mock: 40 tasks on mock workers; live: real read-only workers; all: both.")
+    ev.add_argument("--repeat", type=int, default=1)
+    ev.add_argument("--tasks", default="*", help="Glob on task id or file name.")
+    ev.add_argument("--label", default="", help="Suffix for the results file name.")
+    ev.add_argument("--out", default="results")
+    ev.set_defaults(func=_eval)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

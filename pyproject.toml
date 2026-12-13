@@ -10,3 +10,20 @@ extend-exclude = ["outlook_worker", "web", ".venv", "data", "state", "projects"]
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 ignore = ["E501"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "klaus"
+version = "0.1.0"
+requires-python = ">=3.11"
+# Runtime deps stay pinned in requirements.txt; this table only defines the CLI.
+dependencies = []
+
+[project.scripts]
+klaus = "klaus.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["klaus*", "evals*"]

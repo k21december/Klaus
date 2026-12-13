@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from klaus.core.arithmetic import ArithmeticError, evaluate
 from klaus.core.config import config
+from klaus.core.pricing import cost_usd
 
 log = logging.getLogger(__name__)
 
@@ -252,8 +253,12 @@ class OpenAIPlanner:
 
     name = "openai"
 
-    def __init__(self, model: str = DEFAULT_MODEL) -> None:
+    def __init__(self, model: str = DEFAULT_MODEL, temperature: float = 0.2) -> None:
         self._model = model
+        self._temperature = temperature
+        # One row per chat call: {model, tokens_in, tokens_out, cost_usd}.
+        # The eval harness reads this; the agent loop does not need it.
+        self.usage: list[dict[str, Any]] = []
 
     def status(self) -> dict[str, str]:
         return {
@@ -294,7 +299,7 @@ class OpenAIPlanner:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                temperature=0.2,
+                temperature=self._temperature,
             )
         except Exception as exc:
             raise RuntimeError(
@@ -302,6 +307,20 @@ class OpenAIPlanner:
                 f"network access, or set KLAUS_PLANNER=demo. ({exc.__class__.__name__})"
             ) from exc
 
+        usage = getattr(response, "usage", None)
+        tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+        tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+        details = getattr(usage, "prompt_tokens_details", None)
+        cached_in = int(getattr(details, "cached_tokens", 0) or 0)
+        self.usage.append(
+            {
+                "model": self._model,
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "cached_in": cached_in,
+                "cost_usd": cost_usd(self._model, tokens_in, tokens_out, cached_in),
+            }
+        )
         raw = response.choices[0].message.content or "[]"
         plan = parse_plan(raw)
         if not plan and raw.strip() not in {"[]", ""}:
@@ -322,6 +341,10 @@ class DemoPlanner:
 
     name = "demo"
 
+    def __init__(self) -> None:
+        # Same shape as OpenAIPlanner.usage. No model call, so always zero.
+        self.usage: list[dict[str, Any]] = []
+
     def status(self) -> dict[str, str]:
         return {
             "name": self.name,
@@ -338,6 +361,7 @@ class DemoPlanner:
         history: list[dict[str, Any]],
         blocked: list[tuple[str, str]],
     ) -> list[dict[str, Any]]:
+        self.usage.append({"model": "", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0})
         blocked_set = set(blocked)
         host = _host_step(goal)
         if host is not None and host["worker"] not in tools:
