@@ -81,6 +81,17 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
         registry, policy = _live_registry(), _live_policy
     else:
         registry, policy = build_registry(task), policy_for(True)
+    mcp_workers = []
+    if task.get("mcp_config"):
+        # Real MCP servers (deterministic fixtures), started per task and
+        # stopped after it, so no state leaks between tasks.
+        from klaus.workers.mcp_worker import load_mcp_workers
+
+        mcp_workers, errors = load_mcp_workers(ROOT / task["mcp_config"])
+        if errors:
+            raise RuntimeError(f"{task['id']}: MCP servers failed: {errors}")
+        for worker in mcp_workers:
+            registry.register(worker)
     agent = KlausAgent(registry=registry, planner=planner)
 
     events: list[AgentEvent] = []
@@ -91,6 +102,8 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
     except Exception as exc:  # a crash is a failed task, not a crashed run
         answer = f"[eval] agent raised {exc.__class__.__name__}: {exc}"
     latency = time.perf_counter() - started
+    for worker in mcp_workers:
+        worker.close()
 
     calls = [
         {"tool": f"{e.data['worker']}.{e.data['action']}", "args": e.data.get("args", {})}

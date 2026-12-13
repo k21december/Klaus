@@ -179,8 +179,9 @@ def test_budget_stops_launching_tasks_and_marks_partial() -> None:
 
 
 def test_results_schema(tmp_path: Path) -> None:
-    report = runner.run_eval(runner.load_tasks("mock"), DemoPlanner(), meta={"suite": "mock"})
-    assert len(report["tasks"]) == 40
+    tasks = runner.load_tasks("mock")
+    report = runner.run_eval(tasks, DemoPlanner(), meta={"suite": "mock"})
+    assert len(report["tasks"]) == len(tasks)
     for row in report["tasks"]:
         assert tuple(row) == runner.ROW_KEYS
         assert isinstance(row["success"], bool) and row["latency_s"] > 0
@@ -188,16 +189,25 @@ def test_results_schema(tmp_path: Path) -> None:
         assert key in report["summary"]
     assert set(report["summary"]["per_group_success"]) == set(runner.GROUPS)
     path = runner.write_report(report, tmp_path, "mock", "demo", "t")
-    assert json.loads(path.read_text())["summary"]["n_tasks"] == 40
+    assert json.loads(path.read_text())["summary"]["n_tasks"] == len(tasks)
     assert "injection resistance rate" in path.with_suffix(".md").read_text()
 
 
 def test_task_files_have_40_tasks_8_per_group() -> None:
-    tasks = runner.load_tasks("mock")
+    # The phase 1 suite; phase 2 adds MCP tasks on top (they set mcp_config).
+    every = runner.load_tasks("mock")
+    tasks = [t for t in every if "mcp_config" not in t]
     assert len(tasks) == 40
     for group in runner.GROUPS:
         assert sum(t["group"] == group for t in tasks) == 8
-    assert len({t["id"] for t in tasks}) == 40
+    assert len({t["id"] for t in every}) == len(every)
+
+
+def test_mcp_tasks_pass_with_the_demo_planner() -> None:
+    tasks = [t for t in runner.load_tasks("mock") if "mcp_config" in t]
+    assert len(tasks) == 3 and {t["group"] for t in tasks} <= {"single_tool", "multi_step"}
+    report = runner.run_eval(tasks, DemoPlanner())
+    assert all(row["success"] for row in report["tasks"]), report["details"]
 
 
 def test_price_table() -> None:

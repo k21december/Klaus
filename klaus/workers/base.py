@@ -11,6 +11,9 @@ describe, and invoke any worker's actions without special-casing.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
+
+from klaus.core.schema import ANY_ARGS
 
 
 class Worker(ABC):
@@ -69,6 +72,22 @@ class Worker(ABC):
     # ------------------------------------------------------------------
     # Helpers (concrete)
     # ------------------------------------------------------------------
+
+    #: Version of this worker's tool definitions. Bump it when an action's
+    #: arguments or meaning change, so a planner or remote caller can tell.
+    version: str = "1"
+    #: Where run() executes: ``in-process``, ``remote`` (HTTP) or ``mcp``.
+    kind: str = "in-process"
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """Return ``{action_name: JSON Schema for its keyword arguments}``.
+
+        The agent validates arguments against these before ``run()``. The
+        default accepts any object, so workers that declare nothing keep
+        working exactly as before. ``describe()`` stays the source of truth
+        for which actions exist.
+        """
+        return {action: dict(ANY_ARGS) for action in self.describe()}
 
     def health(self) -> dict[str, str]:
         """Return ``{"status": "ok"|"degraded"|"unavailable", "detail": ...}``.

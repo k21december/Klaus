@@ -2,8 +2,9 @@
 
 STATUS: functional
 
-Each mock has the same name and ``describe()`` text as the real worker, so
-the planner sees exactly the tool list it sees in production. Outputs come
+Each mock has the same name, ``describe()`` text and ``schemas()`` as the
+real worker, so the planner sees exactly the tool list it sees in production
+and the agent validates arguments the same way. Outputs come
 from the task file instead of Outlook, a browser or the network.
 
 Fixture format (``task["fixtures"]``)::
@@ -36,11 +37,20 @@ FIXED_NOW = "Sunday, December 13, 2026 at 09:00 AM UTC"
 
 
 @lru_cache(maxsize=1)
+def _real_registry() -> WorkerRegistry:
+    registry = WorkerRegistry()
+    registry.auto_register(mcp=False)
+    return registry
+
+
 def real_tool_descriptions() -> dict[str, dict[str, str]]:
     """``describe()`` of every real worker, read once from the real registry."""
-    registry = WorkerRegistry()
-    registry.auto_register()
-    return registry.list_all()
+    return _real_registry().list_all()
+
+
+def real_tool_schemas() -> dict[str, dict[str, dict[str, Any]]]:
+    """``schemas()`` of every real worker."""
+    return _real_registry().schemas_all()
 
 
 def _matches(response: Any, kwargs: dict[str, Any]) -> bool:
@@ -55,9 +65,16 @@ def _matches(response: Any, kwargs: dict[str, Any]) -> bool:
 class MockWorker(Worker):
     """One real worker's interface with scripted behaviour."""
 
-    def __init__(self, name: str, actions: dict[str, str], fixtures: dict[str, list]) -> None:
+    def __init__(
+        self,
+        name: str,
+        actions: dict[str, str],
+        fixtures: dict[str, list],
+        schemas: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
         self._name = name
         self._actions = actions
+        self._schemas = schemas
         # Copy so popping responses never edits the task dict.
         self._script = {key: list(value) for key, value in fixtures.items()}
         self._notes: list[str] = []
@@ -69,6 +86,9 @@ class MockWorker(Worker):
 
     def describe(self) -> dict[str, str]:
         return dict(self._actions)
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        return dict(self._schemas) if self._schemas is not None else super().schemas()
 
     def run(self, action: str, **kwargs: Any) -> str:
         self._assert_action(action)
@@ -121,8 +141,9 @@ def _respond(key: str, response: Any) -> str:
 def build_registry(task: dict[str, Any]) -> WorkerRegistry:
     """A fresh registry of mocks for one task (state never leaks between tasks)."""
     fixtures = task.get("fixtures", {})
+    schemas = real_tool_schemas()
     registry = WorkerRegistry()
     for name, actions in real_tool_descriptions().items():
         mine = {k: v for k, v in fixtures.items() if k.split(".", 1)[0] == name}
-        registry.register(MockWorker(name, actions, mine))
+        registry.register(MockWorker(name, actions, mine, schemas.get(name)))
     return registry

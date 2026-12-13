@@ -19,6 +19,7 @@ Usage::
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
 from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, policy_for
 from klaus.core.registry import WorkerRegistry
+from klaus.core.schema import SchemaError, check_args
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +63,11 @@ class KlausAgent:
             registry.auto_register()
         self._registry = registry
         self._planner = planner if planner is not None else build_planner(model)
+        # Planners written before phase 2 take four arguments; only pass
+        # schemas to the ones whose plan() accepts them.
+        self._planner_takes_schemas = (
+            "schemas" in inspect.signature(self._planner.plan).parameters
+        )
 
     @property
     def registry(self) -> WorkerRegistry:
@@ -107,11 +114,15 @@ class KlausAgent:
         while iteration < MAX_ITERATIONS and rounds < MAX_ITERATIONS:
             rounds += 1
             try:
+                extra: dict[str, Any] = {}
+                if self._planner_takes_schemas:
+                    extra["schemas"] = _visible_tools(self._registry.schemas_all(), tool_policy)
                 plan = self._planner.plan(
                     goal,
                     _visible_tools(self._registry.list_all(), tool_policy),
                     _history_for_planner(history),
                     sorted(blocked),
+                    **extra,
                 )
             except Exception as exc:
                 log.exception("Planning failed")
@@ -216,7 +227,10 @@ class KlausAgent:
                 )
 
                 if result_entry.get("status") in {"unavailable", "error"}:
-                    blocked.add((step["worker"], step["action"]))
+                    # Bad arguments are the model's to fix, so the action
+                    # stays open for the next round; MAX_ITERATIONS bounds it.
+                    if "invalid_args" not in result_entry:
+                        blocked.add((step["worker"], step["action"]))
                     log.info(
                         "Step %s.%s ended with %s — replanning.",
                         step["worker"],
@@ -248,6 +262,33 @@ class KlausAgent:
             worker = self._registry.get(worker_name)
         except KeyError as exc:
             return _error_entry(worker_name, action, reason, str(exc))
+
+        # Validate after the policy gate (the caller) and before run().
+        schema = worker.schemas().get(action)
+        if schema is not None:
+            try:
+                problem = check_args(schema, kwargs)
+            except SchemaError as exc:
+                return _error_entry(
+                    worker_name, action, reason, f"Tool schema is invalid: {exc.message}"
+                )
+            if problem is not None:
+                log.info("Step [%s.%s] invalid arguments: %s", worker_name, action, problem)
+                entry = _error_entry(
+                    worker_name,
+                    action,
+                    reason,
+                    f"Invalid arguments for {worker_name}.{action}: field "
+                    f"{problem['field']!r}: expected {problem['expected']}. "
+                    "Fix the arguments and call it again.",
+                )
+                entry["invalid_args"] = {
+                    "tool": worker_name,
+                    "action": action,
+                    **problem,
+                    "got": _public_kwargs(kwargs),
+                }
+                return entry
 
         try:
             result = worker.run(action, **kwargs)
@@ -318,10 +359,10 @@ class KlausAgent:
 
 
 def _visible_tools(
-    tools: dict[str, dict[str, str]],
+    tools: dict[str, dict[str, Any]],
     tool_policy: ToolPolicy,
-) -> dict[str, dict[str, str]]:
-    visible: dict[str, dict[str, str]] = {}
+) -> dict[str, dict[str, Any]]:
+    visible: dict[str, dict[str, Any]] = {}
     for name, actions in tools.items():
         kept = {action: desc for action, desc in actions.items() if tool_policy(name, action)}
         if kept:

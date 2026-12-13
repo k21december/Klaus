@@ -1,0 +1,15 @@
+{
+  "id": "ms09_mcp_office_and_convert",
+  "group": "multi_step",
+  "goal": "Find the office code for Osaka, then convert 10 miles to kilometers.",
+  "mcp_config": "evals/fixtures/mcp_servers.json",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": ["OSA-9X", "16.0934"],
+    "required_calls": [
+      {"tool": "fixture.office_code", "args": {"city": "osaka"}},
+      {"tool": "fixture.convert_units"}
+    ]
+  },
+  "source": "phase 2: two MCP tool calls in one task"
+}

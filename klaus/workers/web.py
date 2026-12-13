@@ -23,10 +23,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from klaus.core.config import config
+from klaus.core.schema import NO_ARGS, STR, args
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -306,6 +308,18 @@ class WebWorker(Worker):
             "close": (
                 "Close the browser context.  No parameters."
             ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "open": args(("url",), url=STR),
+            "get_text": args(("selector",), selector=STR),
+            "get_html": NO_ARGS,
+            "click": args(("selector",), selector=STR),
+            "fill": args(("selector", "value"), selector=STR, value=STR),
+            "screenshot": args(path=STR),
+            "close": NO_ARGS,
         }
 
     def run(self, action: str, **kwargs: object) -> str:

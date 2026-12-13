@@ -23,9 +23,11 @@ import logging
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 from playwright.sync_api import sync_playwright
 
+from klaus.core.schema import NO_ARGS, STR, args
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -233,6 +235,15 @@ class EmailWorker(Worker):
                 "Compose and send an email via Outlook web.  "
                 "Parameters: to (str), subject (str), body (str)."
             ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "scan": NO_ARGS,
+            "brief": NO_ARGS,
+            "get_top_priority_count": NO_ARGS,
+            "send_email": args(("to", "subject", "body"), to=STR, subject=STR, body=STR),
         }
 
     def run(self, action: str, **kwargs: object) -> str:

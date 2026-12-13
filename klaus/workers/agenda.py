@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date as date_type
+from typing import Any
 
 from klaus.core import notifier
 from klaus.core.coerce import coerce_bool
+from klaus.core.schema import BOOL, args
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -151,6 +153,12 @@ class AgendaWorker(Worker):
                 "result via the notifier.  "
                 "Parameters: send_notification (bool, default False)."
             ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "build_daily_agenda": args(send_notification=BOOL),
         }
 
     def run(self, action: str, **kwargs: object) -> str:

@@ -18,6 +18,7 @@ import logging
 from typing import Any
 
 from klaus.core.config import config
+from klaus.core.schema import STR, args
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -246,6 +247,15 @@ class NotionWorker(Worker):
                 "Create a new agenda item in a Notion database.  "
                 "Parameters: database_id (str, optional — uses env default), "
                 "title (str, required), date (str, ISO-8601), notes (str, optional)."
+            ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "list_agenda_items": args(database_id=STR),
+            "add_agenda_item": args(
+                ("title",), database_id=STR, title=STR, date=STR, notes=STR
             ),
         }
 

@@ -20,6 +20,10 @@ from collections.abc import Callable
 # or the host filesystem. Not offered to non-owner accounts.
 HOST_TOOLS = frozenset({"email", "web", "ubereats", "jobs", "agenda", "notion"})
 
+# MCP servers (klaus/workers/mcp_worker.py) and remote workers
+# (klaus/workers/remote.py) are external tools too. They are never added to
+# PUBLIC_TOOLS, so default-deny keeps them owner-only without a second list.
+
 # The whole non-owner allow-list. ``None`` means every action on that worker.
 # projects.generate writes files on the server, so only list_templates is here.
 PUBLIC_TOOLS: dict[str, frozenset[str] | None] = {

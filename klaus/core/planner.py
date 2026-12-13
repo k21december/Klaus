@@ -57,6 +57,9 @@ Rules:
 8. Hard-gated actions (checkout, submit_application) do not complete the
    real-world action. Do not claim an order was placed or an application
    was submitted.
+9. "kwargs" must match the action's "args" JSON Schema: required fields
+   present, correct types, no extra fields. If a step failed with
+   "invalid_args", fix the named field and call the action again.
 """
 
 _REPLAN_USER = """\
@@ -102,12 +105,26 @@ _REMEMBER_TEXT = re.compile(
     r"(?:\s+and\s+then\b|\s+then\s+(?:tell|remind)\b|$)",
     re.IGNORECASE | re.DOTALL,
 )
+# Tools from the fixture MCP server (evals/fixtures/mcp_server.py), found by
+# action name on whichever worker offers them.
+_CONVERT = re.compile(
+    r"\bconvert\s+(-?\d+(?:\.\d+)?)\s*([a-z]+)\s+(?:to|into)\s+([a-z]+)", re.IGNORECASE
+)
+_OFFICE = re.compile(
+    r"\boffice code (?:for|of|in) ([a-z][a-z ]*?)(?=[,.?!]|\s+(?:and|then|using|with)\b|$)",
+    re.IGNORECASE,
+)
 _EXPR = re.compile(r"\(?\d[\d.+\-*/() ]*\)?")
 _DATE_SUB = re.compile(r"\d{4}\s*-\s*\d{1,2}(?:\s*-\s*\d{1,2})?")
 
 
 class Planner(Protocol):
-    """Something that can propose the next worker steps for a goal."""
+    """Something that can propose the next worker steps for a goal.
+
+    A planner's ``plan()`` may also accept a keyword ``schemas``
+    (``{worker: {action: JSON Schema}}``); the agent passes it only to
+    planners whose signature has it, so four-argument planners still work.
+    """
 
     name: str
 
@@ -201,6 +218,39 @@ def parse_plan(raw: str) -> list[dict[str, Any]]:
     return steps
 
 
+def tool_catalog(
+    tools: dict[str, dict[str, str]],
+    schemas: dict[str, dict[str, dict[str, Any]]] | None,
+) -> dict[str, dict[str, Any]]:
+    """What the model sees per action: the description, plus its args schema if known."""
+    if not schemas:
+        return tools
+    catalog: dict[str, dict[str, Any]] = {}
+    for worker, actions in tools.items():
+        catalog[worker] = {}
+        for action, description in actions.items():
+            schema = schemas.get(worker, {}).get(action)
+            catalog[worker][action] = (
+                description if schema is None
+                else {"description": description, "args": _lean(schema)}
+            )
+    return catalog
+
+
+def _lean(schema: Any) -> Any:
+    """Drop ``title`` annotations (pydantic/MCP add them everywhere); they cost tokens.
+
+    Only string-valued ``title`` keys go: a property *named* ``title`` maps to
+    a schema object and stays.
+    """
+    if isinstance(schema, dict):
+        return {k: _lean(v) for k, v in schema.items()
+                if not (k == "title" and isinstance(v, str))}
+    if isinstance(schema, list):
+        return [_lean(v) for v in schema]
+    return schema
+
+
 def extract_expression(text: str) -> str | None:
     """Return the longest safe arithmetic expression found in ``text``."""
     cleaned = text.replace("×", "*").replace("÷", "/").replace("−", "-")
@@ -227,6 +277,27 @@ def _host_step(goal: str) -> dict[str, Any] | None:
     for pattern, worker, action in _HOST_HINTS:
         if pattern.search(goal):
             return _step(worker, action, f"This goal needs the {worker} tool.")
+    return None
+
+
+def _offering(tools: dict[str, dict[str, str]], action: str) -> str | None:
+    return next((worker for worker, actions in tools.items() if action in actions), None)
+
+
+def _mcp_step(
+    goal: str, tools: dict[str, dict[str, str]], history: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    office = _OFFICE.search(goal)
+    worker = _offering(tools, "office_code")
+    if office and worker and not _succeeded(history, worker, "office_code"):
+        return _step(worker, "office_code", "Look up the office code.",
+                     city=office.group(1).strip())
+    convert = _CONVERT.search(goal)
+    worker = _offering(tools, "convert_units")
+    if convert and worker and not _succeeded(history, worker, "convert_units"):
+        value, src, dst = convert.groups()
+        return _step(worker, "convert_units", "Convert the units.",
+                     value=float(value), from_unit=src, to_unit=dst)
     return None
 
 
@@ -273,6 +344,7 @@ class OpenAIPlanner:
         tools: dict[str, dict[str, str]],
         history: list[dict[str, Any]],
         blocked: list[tuple[str, str]],
+        schemas: dict[str, dict[str, dict[str, Any]]] | None = None,
     ) -> list[dict[str, Any]]:
         key = config.get("OPENAI_API_KEY")
         if not key:
@@ -285,7 +357,9 @@ class OpenAIPlanner:
 
         client = OpenAI(api_key=key, timeout=60.0)
         system = _SYSTEM_PROMPT.format(
-            tools_description=json.dumps(tools, indent=2)
+            # Compact JSON: schemas roughly triple the catalog, indentation
+            # would add another ~50% in whitespace tokens.
+            tools_description=json.dumps(tool_catalog(tools, schemas), separators=(",", ":"))
         )
         user = _REPLAN_USER.format(
             goal=goal,
@@ -405,6 +479,10 @@ class DemoPlanner:
 
         if _RECALL.search(goal) and not _succeeded(history, "utility", "recall"):
             return _step("utility", "recall", "Read the notes stored earlier.")
+
+        mcp_step = _mcp_step(goal, tools, history)
+        if mcp_step is not None:
+            return mcp_step
 
         expression = extract_expression(goal)
         if expression and not _succeeded(history, "utility", "calculate"):

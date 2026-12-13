@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from klaus.core.coerce import coerce_bool
 from klaus.core.notifier import notify
+from klaus.core.schema import BOOL, STR, args
 from klaus.workers.base import Worker
 from klaus.workers.web import (
     _SCREENSHOT_DIR,
@@ -543,6 +545,19 @@ class UberEatsWorker(Worker):
                 "and STOPS — the order is not placed. "
                 "Parameters: confirm (bool)."
             ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "search_restaurants": args(("query",), query=STR, location=STR),
+            "get_menu": args(("restaurant_id",), restaurant_id=STR),
+            "add_to_cart": args(
+                ("item_id",),
+                item_id={"type": ["string", "integer"]},
+                qty={"type": "integer", "minimum": 1},
+            ),
+            "checkout": args(confirm=BOOL),
         }
 
     def run(self, action: str, **kwargs: object) -> str:

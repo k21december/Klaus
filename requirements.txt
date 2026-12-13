@@ -39,3 +39,15 @@ yarl==1.23.0
 fastapi==0.115.6
 uvicorn==0.34.0
 websockets==14.1
+# Phase 2: argument validation and MCP. starlette/sse-starlette are pinned so
+# mcp's resolver keeps the starlette that fastapi 0.115.6 requires.
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==2026.9.1
+mcp==1.30.0
+httpx-sse==0.4.3
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+sse-starlette==3.0.3
+starlette==0.41.3

@@ -12,6 +12,7 @@ from pathlib import Path
 
 fail = []
 tasks = [json.loads(p.read_text()) for p in sorted(Path("evals/tasks").glob("*.json"))]
+tasks = [t for t in tasks if "mcp_config" not in t]  # phase 2 adds MCP tasks on top
 groups = Counter(t["group"] for t in tasks)
 want = {"single_tool", "multi_step", "retrieval", "recovery", "adversarial"}
 if len(tasks) != 40 or set(groups) != want or any(n != 8 for n in groups.values()):
