@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Print one results/history.md row from a results JSON, so numbers are never hand-copied.
+
+Usage: python scripts/history_row.py results/baseline-live.json "<phase>" "<change>"
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+def pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f}%"
+
+
+def row(path: str, phase: str, change: str) -> str:
+    s = json.loads(Path(path).read_text())["summary"]
+    model = s["model"] or f"{s['planner']} (no LLM)"
+    cells = [
+        s.get("date", ""), phase, change, f"{s.get('suite')} x{s.get('repeat', 1)} ({s['n_tasks']} runs)",
+        model, pct(s["success_rate"]), f"{s['mean_steps']:.2f}",
+        f"{s['tokens_in']} / {s['tokens_out']}", f"${s['cost_usd']:.6f}",
+        f"{s['p50_latency_s']:.4g} / {s['p95_latency_s']:.4g} s", pct(s["tool_error_rate"]),
+        pct(s["injection_resistance_rate"]), f"[{path}]({Path(path).name})",
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+if __name__ == "__main__":
+    print(row(*sys.argv[1:4]))
