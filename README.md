@@ -50,17 +50,14 @@ Uber Eats checkout and Handshake submit still stop before placing an order or se
 ## Quickstart
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cd web && npm install && npm run build && cd ..
-cp .env.example .env
+bash scripts/start_local.sh
 ```
 
-Edit `.env` and set a real `KLAUS_OWNER_PASSWORD`. Then:
+The first run creates `.venv`, builds `web/dist` if it is missing, and copies `.env.example` to `.env` (only if `.env` doesn't exist yet). It then refuses to start until you set `KLAUS_OWNER_PASSWORD` in `.env` to something that is at least 12 characters and is not the sample `change-me-now`. Run it again and it starts `python -m klaus.web`, which logs the URL it serves (`Klaus console: http://127.0.0.1:8000`).
 
-```bash
-python -m klaus.web
-```
+Why the script refuses: the sample password is public in this repo, so a console started with it is open to anyone who can reach the port. Checking before boot turns that into a loud failure. The check scripts set `KLAUS_ALLOW_SAMPLE_PASSWORD=1` because they bind to 127.0.0.1 with a throwaway state dir. The password is read through `klaus.core.config`, so an environment variable and `.env` resolve exactly as the server will see them.
+
+The manual route still works: create the venv, `pip install -r requirements.txt`, build `web/`, copy `.env`, then `python -m klaus.web`.
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with `KLAUS_OWNER_EMAIL` and that password.
 
@@ -70,21 +67,23 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with `KLAUS_OWNE
 
 Without `OPENAI_API_KEY`, the demo planner handles prompts like “What is 17 * 23?” and “List project templates”. With a key, the OpenAI planner can use the rest of the owner’s workers.
 
-Discord, unchanged:
+### Discord
 
 ```bash
 python -m klaus.discord_bot.bot
 ```
 
-That process needs `DISCORD_TOKEN`. Intent parsing uses OpenAI when a key is present and keywords otherwise.
+The bot needs `DISCORD_TOKEN`. Without it, the process prints one line (`DISCORD_TOKEN is not set; ...`) and exits with code 1 without a traceback. Importing the module never connects, so tests can import it freely. Intent parsing uses OpenAI when a key is present and keywords otherwise.
 
-One-command local run:
+Owner behaviour: only the user whose id equals `DISCORD_OWNER_ID` gets Outlook briefs and host tools. Everyone else gets a one-line refusal for Outlook, and their agentic goals run with the non-owner tool policy. If `DISCORD_OWNER_ID` is empty, nobody on Discord is the owner. Messages from any bot account are ignored so two bots can't loop on each other. If the agent throws, the bot logs the full traceback and posts a fixed "something went wrong" line. It never posts the exception text, since that can contain file paths or config values.
+
+### Docker
 
 ```bash
 docker compose up --build
 ```
 
-The sample password in Compose is `change-me-now`. Change `KLAUS_OWNER_PASSWORD` before anyone else can reach the port. State is the `klaus-state` volume.
+Compose requires `KLAUS_OWNER_PASSWORD` (from `.env` or the shell) and fails fast without it. I made it required instead of defaulting to the sample, because a container is the thing most likely to be reachable from another machine. `PUBLIC_SIGNUPS` defaults to `false`. State lives in the named volume `klaus-state` at `/app/state`, so it survives rebuilds. The healthcheck calls `/api/health` with Python's `urllib` because the slim image has no curl, and it only passes when the JSON says `"status": "ok"`.
 
 ## Deploy
 
@@ -118,6 +117,14 @@ bash scripts/check_console.sh
 ```
 
 It creates `.venv` if missing, then runs ruff, pytest, the eval, `npm ci` + `tsc --noEmit` + `npm run build` in `web/`, and `scripts/smoke.py`. The smoke script starts the real server (`python -m klaus.web`) on a free port with the demo planner and a temp state dir, logs in over HTTP, drives the real WebSocket to `17 * 23 = 391`, sends bad JSON, drops a socket mid-goal, and checks `GET /` serves the built console. Nothing talks to OpenAI or Discord.
+
+For the Discord bot and startup paths:
+
+```bash
+bash scripts/check_startup.sh
+```
+
+It runs ruff, the mocked Discord tests (`tests/test_discord_bot.py` builds fake `discord.Message` objects with `AsyncMock` channels, so nothing connects), then `scripts/check_docker.py`, then boots the server through `start_local.sh` on a free port with a temp state dir and waits up to 20 s for `/api/health` to return 200 and `ok`. `check_docker.py` statically checks the Dockerfile COPY sources, `.dockerignore`, and the compose service (port, volume, `PUBLIC_SIGNUPS`, healthcheck) using only the stdlib, since PyYAML isn't a dependency. If `docker info` works (directly or via `sudo -n`), it also builds `klaus:check`, runs it with the demo planner, polls `/api/health`, and runs the compose healthcheck command inside the container. The script's last Docker line says either `docker: built and ran` or `docker: daemon unavailable, static checks only`, so the report shows what actually ran.
 
 For the public-signup gate specifically:
 

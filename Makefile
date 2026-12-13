@@ -14,7 +14,7 @@ eval:
 	python scripts/eval.py
 
 web:
-	python -m klaus.web
+	bash scripts/start_local.sh
 
 up:
 	docker compose up --build
