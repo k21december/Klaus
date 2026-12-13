@@ -86,20 +86,25 @@ def test_demo_planner_skips_blocked_browser_goals() -> None:
 
 
 def test_demo_planner_explains_itself_for_unknown_goals(tmp_path, monkeypatch) -> None:
-    """Every eval goal and an off-topic goal get an answer; nothing raises."""
-    import sys
-    from pathlib import Path
-
+    """The old scripts/eval.py goals and an off-topic goal get an answer from
+    the real workers; nothing raises. (The same goals live on in evals/tasks.)"""
     from klaus.core.agent import KlausAgent
 
     monkeypatch.setenv("KLAUS_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("KLAUS_PLANNER", "demo")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    from eval import TASKS
+    goals = [
+        ("What time is it?", "at"),
+        ("What is 17 * 23?", "391"),
+        ("Calculate (12 + 8) / 4", "= 5"),
+        ("List the project templates you can generate", "website"),
+        ("Remember that the demo passphrase is cedar-lantern and then tell me "
+         "what you remember", "cedar-lantern"),
+        ("What can you do?", "demo planner"),
+    ]
 
     agent = KlausAgent()
-    for task in TASKS:
-        assert task["expect"].lower() in agent.handle_goal(task["goal"]).lower()
+    for goal, expect in goals:
+        assert expect.lower() in agent.handle_goal(goal).lower()
 
     step = DemoPlanner().plan("write me a poem", _tools(), [], [])
     assert step[0]["action"] == "help"
