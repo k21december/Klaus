@@ -26,6 +26,8 @@ def main() -> None:
         logging.getLogger("klaus.web").warning(
             "Set KLAUS_OWNER_EMAIL and KLAUS_OWNER_PASSWORD before signing in."
         )
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    logging.getLogger("klaus.web").info("Klaus console: http://%s:%d", shown, port)
     uvicorn.run("klaus.web.app:app", host=host, port=port, log_level="info")
 
 
