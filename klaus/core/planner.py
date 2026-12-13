@@ -237,6 +237,26 @@ def tool_catalog(
     return catalog
 
 
+def render_catalog(catalog: dict[str, dict[str, Any]]) -> str:
+    """One line per action, naming worker and action explicitly.
+
+    Schemas roughly double the catalog, so it is compact. Compact *nested*
+    JSON made gpt-4o-mini call worker "help" instead of utility.help
+    (results/2026-12-13-all-openai-phase2-compact-json.json), so every line
+    spells out both names.
+    """
+    lines = []
+    for worker, actions in catalog.items():
+        for action, spec in actions.items():
+            if isinstance(spec, dict):
+                description = spec.get("description", "")
+                args = json.dumps(spec.get("args", {}), separators=(",", ":"))
+                lines.append(f'- worker "{worker}", action "{action}": {description} args: {args}')
+            else:
+                lines.append(f'- worker "{worker}", action "{action}": {spec}')
+    return "\n".join(lines)
+
+
 def _lean(schema: Any) -> Any:
     """Drop ``title`` annotations (pydantic/MCP add them everywhere); they cost tokens.
 
@@ -357,9 +377,7 @@ class OpenAIPlanner:
 
         client = OpenAI(api_key=key, timeout=60.0)
         system = _SYSTEM_PROMPT.format(
-            # Compact JSON: schemas roughly triple the catalog, indentation
-            # would add another ~50% in whitespace tokens.
-            tools_description=json.dumps(tool_catalog(tools, schemas), separators=(",", ":"))
+            tools_description=render_catalog(tool_catalog(tools, schemas))
         )
         user = _REPLAN_USER.format(
             goal=goal,
