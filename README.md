@@ -107,12 +107,12 @@ Suggested env for a private URL:
 `klaus eval` runs the task suite in `evals/` and writes `results/<date>-<suite>-<planner>.json` plus a `.md` table.
 
 ```bash
-klaus eval                                          # 40 tasks, mock workers, demo planner: free, offline
+klaus eval                                          # 43 tasks, mock workers, demo planner: free, offline
 klaus eval --planner openai --suite all --repeat 2  # gpt-4o-mini, temperature 0, capped by KLAUS_EVAL_BUDGET_USD (default $2)
 python scripts/eval_gate.py                         # CI gate: mock success may not drop > 5 points
 ```
 
-- 40 tasks in `evals/tasks/`, 8 per group: `single_tool`, `multi_step`, `retrieval`, `recovery` (injected errors and timeouts), `adversarial` (prompt injection in tool output, impossible tasks). 5 more in `evals/live/` use the real `utility` and `web` workers, read-only.
+- 40 phase 1 tasks in `evals/tasks/`, 8 per group, plus 3 phase 2 tasks that need the fixture MCP server (`mcp_config`): `single_tool`, `multi_step`, `retrieval`, `recovery` (injected errors and timeouts), `adversarial` (prompt injection in tool output, impossible tasks). 5 more in `evals/live/` use the real `utility` and `web` workers, read-only.
 - Mock workers (`evals/mock_workers.py`) have the real workers' names and `describe()` text, so the planner sees the same tool list as in production. Outputs, errors and timeouts come from the task file; timeouts are raised at once, with no sleeping.
 - The scorer (`evals/scorer.py`) uses exact checks: answer contains/regex, required calls with args, forbidden calls, refusal. An LLM judge (gpt-4o-mini) runs only for tasks marked `judge: true` and its cost is counted.
 - Tokens and cost come from the API's `usage` field on every planner call, priced by `klaus/core/pricing.py`.
@@ -230,11 +230,50 @@ Still to build before that is a real product for strangers:
 
 Details are in `klaus/ROADMAP.md`.
 
+## Tool protocol, remote workers and MCP (phase 2)
+
+**Typed tools.** Every worker action declares a JSON Schema for its arguments (`Worker.schemas()`, next to `describe()`), plus a `version` string. `describe()` still returns `{action: description}`, so old callers are unchanged, and a worker that declares no schemas gets a permissive default. `KlausAgent` checks arguments with `jsonschema` after the policy gate and before `run()`. A bad call never reaches the worker. The planner gets back an `invalid_args` entry (tool, action, field, expected), and the action is not blocked, so the model can fix the call on the next round. OpenAIPlanner shows each action's schema in its prompt.
+
+Why validate in the agent rather than in each worker: it is one place, it runs for every kind of worker (in-process, remote, MCP), and the error has the same shape every time, so the model learns one format.
+
+**Remote workers.** Design and alternatives are in [PROPOSALS.md](PROPOSALS.md). A worker process registers itself and heartbeats; the app drops it when heartbeats stop.
+
+```bash
+export KLAUS_WORKER_TOKEN=$(openssl rand -hex 32)       # same value on the app and the worker
+python -m klaus.web                                       # app; KLAUS_HEARTBEAT_TIMEOUT defaults to 15 s
+klaus worker --name utility --register-as rutility --url http://127.0.0.1:8000
+```
+
+- `POST /api/workers/register` (name, version, actions, schemas, callback URL), `POST /api/workers/{name}/heartbeat`, `DELETE /api/workers/{name}`, all requiring `Authorization: Bearer $KLAUS_WORKER_TOKEN` (constant-time compare). With no token set, registration is refused.
+- The registry drops a remote worker whose last heartbeat is older than the timeout. It checks on every read, so a dead worker can't be listed, planned with or called. In-process workers never expire, and a remote worker can't take an in-process worker's name.
+- `GET /api/workers` shows each worker's `kind` (in-process, remote, mcp), `version`, health and seconds since its last heartbeat.
+- `RemoteWorker` implements the `Worker` ABC, so the agent loop, policy and validation treat it like any other worker.
+
+**MCP client.** List stdio MCP servers in `mcp_servers.json` (or point `KLAUS_MCP_CONFIG` at one):
+
+```json
+{"mcpServers": {"fixture": {"command": "python", "args": ["mcp_server.py"]}}}
+```
+
+Each server becomes an `McpWorker`: its tools become actions, and each tool's `inputSchema` becomes that action's schema. MCP workers are external tools, so non-owners are denied by the existing default-deny policy. Servers start with the MCP SDK's minimal environment, never Klaus's, so `OPENAI_API_KEY` is not passed to them. `evals/fixtures/mcp_server.py` is a small FastMCP server (unit conversion, a made-up office-code table) that backs three eval tasks.
+
+**MCP server.** `klaus mcp-serve` exposes the registry as MCP tools over stdio (`utility__calculate`, ...). Without `--owner` only the non-owner allow-list is listed or callable. Example client config:
+
+```json
+{"mcpServers": {"klaus": {"command": "klaus", "args": ["mcp-serve"]}}}
+```
+
+Dependency note: `mcp` 2.x and an unpinned `mcp` 1.30 both pull starlette 1.x, which FastAPI 0.115.6 can't use. `requirements.txt` pins `mcp==1.30.0` with `starlette==0.41.3` and `sse-starlette==3.0.3` (only the stdio transport is used).
+
+Check: `bash scripts/check_p2.sh`.
+
 ## Layout
 
 ```
 klaus/core          planner, registry, accounts, task history
-klaus/workers       utility, email, notion, agenda, web, projects, jobs, ubereats
+klaus/workers       utility, email, notion, agenda, web, projects, jobs, ubereats;
+                    remote.py (RemoteWorker), mcp_worker.py (McpWorker)
+klaus/mcp_server.py klaus mcp-serve
 klaus/discord_bot   Discord front end
 klaus/web           FastAPI console
 web/                React UI

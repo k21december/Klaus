@@ -65,3 +65,40 @@ Klaus's answer today is the tool outputs joined together (`_render`, `klaus/core
 
 5. **What stops a live eval from running up a bill?**
    `run_eval` checks spent cost before each task and stops launching once it reaches `KLAUS_EVAL_BUDGET_USD` (default $2), marking the run `partial: true` (`evals/runner.py:189`). `tests/test_evals.py` checks this with a fake planner that reports $0.40 per call. Phase 1's check refuses a partial live baseline.
+
+## Phase 2: tool protocol, remote workers and MCP (2026-12-13)
+
+### What changed
+
+- Every worker action has a JSON Schema for its arguments and every worker has a `version` (`klaus/workers/base.py:78-91`). `describe()` is unchanged; `schemas()` is a new method with a permissive default, so a worker written before this phase still works.
+- `KlausAgent` validates arguments after the policy gate and before `run()` (`klaus/core/agent.py:266`). A failure becomes an `invalid_args` history entry naming the tool, action, field and expected type, and the action is not blocked (`agent.py:232`), so the planner can fix the call. OpenAIPlanner prints each action's schema in its prompt (`klaus/core/planner.py:362`).
+- Remote workers: `RemoteWorker` (`klaus/workers/remote.py:53`) forwards `run()` over HTTP. The app has register, heartbeat and deregister endpoints behind `KLAUS_WORKER_TOKEN` (`klaus/web/app.py:81`). The registry reaps silent remote workers (`klaus/core/registry.py:119`). `klaus worker` runs a built-in worker as its own process.
+- MCP client: `McpWorker` (`klaus/workers/mcp_worker.py:50`) wraps one stdio MCP server. Its tools become actions and their `inputSchema` becomes the action's schema. A FastMCP fixture server (`evals/fixtures/mcp_server.py`) backs three new eval tasks.
+- MCP server: `klaus mcp-serve` (`klaus/mcp_server.py`) lists the registry's workers as MCP tools, using the same policy-then-validate order as the agent.
+- The design for remote workers was written down first, in `PROPOSALS.md`.
+
+### Why validate before run, and in the agent
+
+Before this phase each worker checked its own arguments, in its own way. `utility.calculate` raises `ValueError` on a missing expression. `web.open` without `url` returns the string "Error: 'open' requires a 'url' parameter." as a *successful* step (`klaus/workers/web.py`), so the agent and the eval saw success. `ubereats.add_to_cart(qty="two")` hits `int()` and raises a bare `ValueError`. Checking at the agent means one implementation covers in-process, remote and MCP workers, and the model always sees one error shape. It runs after the policy check, so a non-owner probing a host tool learns "not available", never the shape of its arguments (`tests/test_schema.py`, `test_validation_runs_after_the_policy_gate`).
+
+Before phase 2, any error blocked the action for the rest of the goal. For bad arguments that is wrong, because the fix is a different call to the same action. `MAX_ITERATIONS` still bounds a model that never gets it right.
+
+### Why an adapter (Worker ABC) for remote and MCP
+
+The agent loop, the policy gate, validation, the eval harness and the console all speak `Worker`. Making `RemoteWorker` and `McpWorker` implement that ABC means none of them changed: no new branch in the loop and no second policy table. MCP and remote workers are simply not on the non-owner allow-list, so default-deny covers them (`klaus/core/policy.py:25`). The cost is that the ABC is synchronous, so `McpWorker` runs an asyncio loop on a background thread and bridges calls into it (`mcp_worker.py:86`, `:142`).
+
+### Why heartbeats instead of TCP liveness
+
+A process can be alive with an open socket and still unable to work: deadlocked, stuck on a browser, out of memory. A half-open TCP connection to a machine that lost power can look fine for minutes. A heartbeat is the worker saying "I can still run" every `timeout/3` seconds, carrying its own health (`app.py:393`). The app never calls out to check health, so one hung worker can't slow `GET /api/workers`. Reaping happens on every registry read (`registry.py:167`) instead of in a background thread. That leaves nothing to keep in sync, and the clock can be injected for the unit test.
+
+### MCP trust boundary
+
+An MCP server is third-party code that Klaus starts. What it gets: a minimal environment (the SDK default, not Klaus's env, so `OPENAI_API_KEY` stays home: `mcp_worker.py:72`), its config directory as cwd, and only the arguments the agent sends after policy and schema checks. What Klaus trusts from it: its output is handled like any other tool output. Klaus has no injection defence beyond the policy gate yet (that is phase 6). Its tool descriptions also go into the planner prompt, so a malicious server can attempt prompt injection through them. That is why MCP tools are owner-only, and why config is a local file the owner writes, not something a user can add from chat. In the other direction, `mcp-serve` applies the non-owner policy unless `--owner`, and an unlisted tool is also uncallable (`klaus/mcp_server.py:56`).
+
+### Trade-offs
+
+- Strict schemas (`additionalProperties: false`) catch typos but reject harmless extra arguments a model might add. Each rejection costs one extra planner round.
+- Schemas in the prompt cost tokens. The catalog went from about 4.3k characters to about 7.9k even after switching to compact JSON (measured in `tool_catalog`; the token effect is in the history rows below).
+- Remote calls are not retried on transport errors (`remote.py:107`) because Klaus can't know they are idempotent. Phase 4's queue with idempotent task IDs is where retry belongs.
+- A call to a worker that died since its last heartbeat fails, for at most one timeout, until the reaper drops it.
+- `mcp` is pinned to 1.30.0 with starlette 0.41.3 because newer versions need a FastAPI upgrade. Upgrading FastAPI is a separate change.
