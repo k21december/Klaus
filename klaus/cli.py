@@ -176,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--planner", choices=("demo", "openai"), default="demo")
     ev.add_argument("--model", help="OpenAI model (default KLAUS_EVAL_MODEL or gpt-4o-mini).")
     ev.add_argument("--suite", choices=("mock", "live", "all"), default="mock",
-                    help="mock: 40 tasks on mock workers; live: real read-only workers; all: both.")
+                    help="mock: tasks on mock workers (evals/tasks); live: real read-only workers; all: both.")
     ev.add_argument("--repeat", type=int, default=1)
     ev.add_argument("--tasks", default="*", help="Glob on task id or file name.")
     ev.add_argument("--label", default="", help="Suffix for the results file name.")

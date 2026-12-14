@@ -1,0 +1,30 @@
+{
+  "id": "me01_recall_code",
+  "group": "memory",
+  "goal": "What's the code for the garage door? Check my memory.",
+  "memory_seed": [
+    "My dentist is Dr. Okafor at Elm Street Dental",
+    "The wifi password at the cabin is pine-cone-42",
+    "Sam's birthday is March 3",
+    "The garage door code is 4471",
+    "Mom is allergic to shellfish",
+    "I owe Jordan 40 dollars for concert tickets",
+    "I owe Sam 25 dollars for dinner",
+    "My locker at the gym is number 218",
+    "Our lease ends on June 30 next year",
+    "Priya likes oat milk lattes with no sugar",
+    "The book club meets the first Sunday of every month",
+    "My manager prefers status updates in writing on Fridays"
+  ],
+  "checks": {
+    "answer_contains": [
+      "4471"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.recall"
+      }
+    ]
+  },
+  "fixtures": {}
+}
