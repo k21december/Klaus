@@ -167,7 +167,10 @@ class CostlyPlanner:
         return [{"worker": "utility", "action": "calculate", "kwargs": {"expression": "1+1"}}]
 
 
-def test_budget_stops_launching_tasks_and_marks_partial() -> None:
+def test_budget_stops_launching_tasks_and_marks_partial(monkeypatch) -> None:
+    # This tests the eval-wide budget; the per-task loop budget ($0.25) would
+    # stop each fake $0.40 task after one call.
+    monkeypatch.setenv("KLAUS_LOOP_BUDGETS", "0")
     tasks = runner.load_tasks("mock", "st01*") * 5
     # Each task: two plan calls = $0.80. Budget $1.00 -> task 1 ($0.80), task 2 ($1.60), stop.
     report = runner.run_eval(tasks, CostlyPlanner(), budget_usd=1.0)

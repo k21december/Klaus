@@ -72,11 +72,11 @@ KNOWN_KEYS: list[str] = [
 # Each phase 3 loop change sits behind its own flag so it can be measured
 # alone (results/history.md). An unset flag takes the default below.
 LOOP_DEFAULTS: dict[str, bool] = {
-    "STRUCTURED": False,
-    "BUDGETS": False,
-    "RETRY": False,
-    "PARALLEL": False,
-    "CONTEXT": False,
+    "STRUCTURED": True,
+    "BUDGETS": True,
+    "RETRY": True,
+    "PARALLEL": True,
+    "CONTEXT": True,
     "ROUTING": False,
 }
 

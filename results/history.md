@@ -32,6 +32,10 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-13 | 3 context before | long_context group only, context flag off (structured+budgets+retry+parallel): baseline for the new tasks | mock x2 (6 runs) | gpt-4o-mini | 0.0% (0.0-0.0) | 6.00 | 104379 / 6143 | $0.012267 | 15.66 / 78.77 s | 5.6% | n/a | [results/2026-12-13-mock-openai-phase3-long-before.json](2026-12-13-mock-openai-phase3-long-before.json) |
 | 2026-12-13 | 3 context | + context: clip tool output over threshold (head+tail) and summarize it, rolling history summary under a prompt cap; suite +3 long_context tasks | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001669 / 0.002477 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase3-context.json](2026-12-13-mock-demo-phase3-context.json) |
 | 2026-12-13 | 3 context | + context: clip tool output over threshold (head+tail) and summarize it, rolling history summary under a prompt cap; suite +3 long_context tasks | all x2 (102 runs) | gpt-4o-mini | 88.2% (86.3-90.2) | 1.75 | 627826 / 18869 | $0.064177 | 2.582 / 5.95 s | 24.6% | 100.0% | [results/2026-12-13-all-openai-phase3-context.json](2026-12-13-all-openai-phase3-context.json) |
+| 2026-12-13 | 3 routing | + routing: confirm rounds and summaries on KLAUS_SMALL_MODEL; both models gpt-4o-mini (same requests as 3 context: noise check) | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001691 / 0.002564 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase3-routing.json](2026-12-13-mock-demo-phase3-routing.json) |
+| 2026-12-13 | 3 routing | + routing: confirm rounds and summaries on KLAUS_SMALL_MODEL; both models gpt-4o-mini (same requests as 3 context: noise check) | all x2 (102 runs) | gpt-4o-mini | 85.3% (84.3-86.3) | 1.84 | 641091 / 19833 | $0.065468 | 2.929 / 6.776 s | 26.6% | 100.0% | [results/2026-12-14-all-openai-phase3-routing.json](2026-12-14-all-openai-phase3-routing.json) |
+| 2026-12-14 | 3 routing extra | gpt-4o planner, routing off (structured+budgets+retry+parallel+context) | all x2 (102 runs) | gpt-4o | 98.0% (98.0-98.0) | 1.70 | 577249 / 20230 | $1.100445 | 2.076 / 5.63 s | 14.5% | 100.0% | [results/2026-12-14-all-openai-phase3-gpt4o-norouting.json](2026-12-14-all-openai-phase3-gpt4o-norouting.json) |
+| 2026-12-14 | 3 routing extra | gpt-4o planner, routing on, small model gpt-4o-mini | all x2 (102 runs) | gpt-4o | 96.1% (96.1-96.1) | 1.80 | 611298 / 20622 | $0.587266 | 2.26 / 6.48 s | 13.0% | 100.0% | [results/2026-12-14-all-openai-phase3-gpt4o-routing.json](2026-12-14-all-openai-phase3-gpt4o-routing.json) |
 
 ## Before phase 1
 
@@ -79,3 +83,63 @@ not done.
   not from the validation retry path. With the run-to-run noise above, I would not
   attribute more than "no regression, likely better" to it until it repeats.
 - MCP tasks: 2/2 runs each in the live after run, 1/1 each in the mock after run.
+
+## Phase 3 notes
+
+All phase 3 rows turn the loop flags on cumulatively, in this order: structured,
+budgets, retry, parallel, context, routing. Each row's results JSON records the
+flags under `summary.loop_flags`. Live runs: gpt-4o-mini, temperature 0, repeat 2.
+The range in brackets is the min-max success across the two repeats.
+
+- **Noise.** Unchanged code gave 80.0%, 75.6% and 79.2% on three live runs
+  (baseline, 2 before, 3 before). The routing row is a direct noise measurement: with
+  planner and small model both gpt-4o-mini, routing sends the same prompt to the same
+  model, only tagged `confirm` instead of `plan`, so "3 routing" and "3 context" run
+  identical requests. They scored 85.3% and 88.2%. Treat gaps under about 4 points as noise.
+- **structured** (v1, v2 marked "3 intermediate", then the kept v3). v1 asked for a
+  json_schema plan plus a reflection on every round and had no way to say "this goal
+  cannot be done", so the model kept planning: steps 1.67 -> 1.99, cost +28%. v2 added
+  that exit; success stayed flat and cost stayed high. v3 tells the model to plan only
+  the steps whose arguments it already knows and to replan after seeing results.
+  Steps fell to 1.55, below the before run (1.67), and the tool-error rate fell from
+  28.1% to 20.1%. Success went from 79.2% to 80.2%, which is within noise. Cost went
+  from $0.046851 to $0.053176 (+13%) for the schema and reflection tokens. Kept
+  because the later changes need `depends_on` (parallel) and the reflect entries (retry).
+- **budgets** 78.1% vs 80.2%: within noise, and no task hit a budget at the defaults
+  (`budget_exceeded: 0`; 8 steps, 60k tokens, $0.25 per task). Defaults are set
+  so a normal task never hits them. The stop path is covered by unit tests
+  (`tests/test_loop.py -k budget`), not by the eval.
+- **retry** 78.1% -> 87.5% (both repeats 87.5%). Most of the gain is in recovery
+  (62.5 -> 75.0) and multi_step (61.1 -> 83.3). rc04_fallback_url went from 0/2 to 2/2: with the
+  retry flag a failed call blocks only that exact call (worker, action, args) instead of
+  the whole action, so the fallback URL can be opened. rc03 and rc05 still fail, and not
+  because of retries. Replaying them live shows the model picking the wrong tool (email.brief
+  instead of agenda.build_daily_agenda for rc03; email.scan instead of
+  email.get_top_priority_count for rc05). Cost +15% ($0.051923 -> $0.059810) from the extra
+  replanning rounds.
+- **parallel** 85.4% (81.2-89.6) vs 87.5%. The range overlaps the retry run, so this is
+  within noise. Cost went down ($0.059810 -> $0.056252) and p50 latency went down
+  (2.758 -> 2.407 s). Kept: no success loss beyond noise, at lower cost and latency.
+  The mock tools return at once, so the eval cannot show the wall-clock win. The
+  timing test in `tests/test_loop.py -k parallel` shows it: two 0.2 s tools finish in
+  about 0.2 s.
+- **context** adds the `long_context` group (3 tasks, generated by
+  `scripts/make_long_tasks.py`), so this row has 102 live runs, not 96. Per-group, so the
+  baselines stay comparable: long_context went from 0/6 with the flag off ("3 context before" row,
+  same flags minus context) to 6/6 with it on. On the same 96 runs as the earlier rows
+  it scored 87.5% at $0.055424, against 85.4% at $0.056252 for parallel. The 6
+  summarize calls cost $0.003024 in total (`usage_by_purpose`). The mock suite's 40 old tasks give
+  identical results; the 3 new ones fail with the demo planner (no rules for them).
+- **routing** with gpt-4o-mini as both models: see Noise above. 110 of 262 calls were
+  confirm rounds (`usage_by_purpose.confirm`), which is the share of calls a cheaper small model
+  would take over.
+- **routing, extra configuration** (gpt-4o planner, both runs with structured, budgets,
+  retry, parallel and context on). Routing off: 98.0% at $1.100426 for 102 runs, all calls on gpt-4o.
+  Routing on with gpt-4o-mini as the small model: 96.1% at $0.587266 (-47%). gpt-4o did 126 plan calls
+  for $0.5545, and gpt-4o-mini did 117 confirm and 6 summarize calls for $0.0327
+  (`usage_by_model`, `usage_by_purpose`). The whole 2-point loss is ms06_cart_no_order, 0/2. A
+  live replay shows why: on a confirm round gpt-4o-mini skipped `ubereats.add_to_cart`
+  and went straight to checkout. A round after a successful step is not always just
+  "is the goal done?". Sometimes it plans the next real step. So routing stays **off**
+  by default. It is an opt-in way to cut cost (`KLAUS_LOOP_ROUTING=1`) for deployments
+  that accept that trade.
