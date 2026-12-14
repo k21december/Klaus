@@ -73,3 +73,32 @@ def _type_of(schema: Any) -> str:
     if isinstance(schema, dict) and "type" in schema:
         return f"type {schema['type']}"
     return "any type"
+
+
+# Permission scopes (phase 5). They live in the action's own JSON Schema as
+# extension keywords, so they travel with the schema to remote, queue and
+# MCP callers. The validator ignores unknown "x-" keywords.
+SCOPE_KEY = "x-klaus-scope"
+APPROVE_IF_KEY = "x-klaus-approve-if"
+SCOPES = ("read", "write", "external", "money")
+
+
+def scoped(schema: dict[str, Any], *scopes: str,
+           approve_if: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return ``schema`` tagged with its scopes (and args that force an approval)."""
+    unknown = set(scopes) - set(SCOPES)
+    if unknown or not scopes:
+        raise ValueError(f"scopes must be a non-empty subset of {SCOPES}, got {scopes}")
+    tagged = {**schema, SCOPE_KEY: list(scopes)}
+    if approve_if:
+        tagged[APPROVE_IF_KEY] = dict(approve_if)
+    return tagged
+
+
+def scopes_of(schema: dict[str, Any] | None) -> frozenset[str]:
+    """Scopes an action declared. Undeclared (MCP, old remote workers) counts
+    as ``external``: we did not write it, so it is treated as reaching outside."""
+    declared = (schema or {}).get(SCOPE_KEY)
+    if isinstance(declared, list) and declared and set(declared) <= set(SCOPES):
+        return frozenset(declared)
+    return frozenset({"external"})

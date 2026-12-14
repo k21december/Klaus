@@ -241,6 +241,7 @@ class WorkerRegistry:
             "klaus.workers.ubereats",
             "klaus.workers.projects",
             "klaus.workers.jobs",
+            "klaus.workers.code",
         ]
 
         import importlib
