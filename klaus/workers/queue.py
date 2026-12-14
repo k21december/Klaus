@@ -154,9 +154,10 @@ class QueueWorker(Worker):
     def wait(self, task_id: str, deadline: float) -> dict[str, Any]:
         """Block until the task's result arrives or the deadline passes."""
         stored = self._client.get(_key("result", task_id))
-        if stored is None:
-            left = deadline - time.time()
-            popped = self._client.blpop(_key("done", task_id), timeout=max(1, math.ceil(left)))
+        # BLPOP in slices of at most 2 s: redis-py's default socket timeout is
+        # 5 s, so one long BLPOP would fail with "Timeout reading" first.
+        while stored is None and (left := deadline - time.time()) > 0:
+            popped = self._client.blpop(_key("done", task_id), timeout=min(2, max(1, math.ceil(left))))
             stored = popped[1] if popped else self._client.get(_key("result", task_id))
         if stored is None:
             raise RuntimeError(

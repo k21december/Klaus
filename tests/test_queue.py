@@ -80,6 +80,12 @@ def test_queue_round_trip(redis_url):
         assert _caller(redis_url).run("sleep", seconds=0) == "slept 0s"
 
 
+def test_queue_wait_longer_than_socket_timeout(redis_url):
+    # redis-py's default socket timeout is 5 s; a task that takes 6 s must still return.
+    with Pool(redis_url):
+        assert _caller(redis_url).run("sleep", seconds=6) == "slept 6s"
+
+
 def test_queue_error_types_cross_the_queue(redis_url):
     with Pool(redis_url), pytest.raises(ValueError, match="no action"):
         caller = QueueWorker("qtest", {**QTEST, "nope": ""}, client=redis_client(redis_url))
