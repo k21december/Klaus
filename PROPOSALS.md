@@ -85,3 +85,57 @@ Details of the build:
 Open question for Krishaan: should a remote worker be allowed to reuse a *remote* name
 (re-registration after a restart)? The build says yes and replaces the old entry, because
 a restarted worker would otherwise wait out the timeout before it could come back.
+
+## Optional planner and worker hooks for the loop (phase 3)
+
+### Problem
+
+Phase 3 adds reflection, context summaries, retries and parallel steps. Each needs
+something the `Planner` protocol (`plan()`, `status()`) or the `Worker` ABC (`name`,
+`describe()`, `run()`, `health()`) doesn't have:
+
+- a reflection ("what happened, what next") after each round;
+- a way to summarize a long tool output or old history with a model;
+- a way for a worker to say "this failure is transient, retry it";
+- a way for a worker to say "my `run()` must stay on one thread" (sync Playwright).
+
+### Options
+
+**A. Grow the required protocol.** Add `reflect()` and `summarize()` to `Planner` and
+`retryable()` / `thread_safe()` to `Worker` as abstract methods.
+Bad: `DemoPlanner`, every test planner, and every worker (built-in, remote, MCP)
+must change. Rule 2 says not to do that.
+
+**B. Optional hooks with defaults, looked up with `getattr`.** The agent calls
+`planner.reflect()` / `planner.summarize()` only if the planner has them, and falls
+back to a reflection built from step statuses, or to clipping only. Workers get a
+class attribute `parallel_safe = True` and an exception class
+`RetryableError(RuntimeError)` with `retryable = True`.
+Good: nothing existing has to change; a planner or worker opts in. A
+`RetryableError` is still a `RuntimeError`, so with the retry flag off the loop treats
+it exactly as before.
+Bad: the hooks are discoverable only from the docs and `getattr` calls, not from the
+type checker.
+
+**C. A separate `Reflector` / `Summarizer` object passed to `KlausAgent`.**
+Cleaner separation, but it duplicates the planner's model client and usage
+accounting, and the budget check would have to sum two usage lists.
+
+### Recommendation
+
+B, built. The hooks are:
+
+- `Planner.reflect() -> {"observed", "next"} | None`: the structured `OpenAIPlanner`
+  returns the reflection the model wrote in the same call as the plan (no extra call).
+- `Planner.summarize(goal, text, rolling=False) -> str`: `OpenAIPlanner` implements it
+  with `KLAUS_SMALL_MODEL` when routing is on; its calls land in the same `usage` list,
+  so budgets and eval cost see them.
+- `Worker.parallel_safe` (default `True`; `False` on the Playwright workers web, email,
+  ubereats, jobs): with the parallel flag those steps run on the agent's own thread.
+- `klaus.workers.base.RetryableError`: a worker raises it for a failure worth retrying
+  (HTTP 503, rate limit). `TimeoutError` and `ConnectionError` count as transient
+  too. `RemoteWorker` keeps raising plain `RuntimeError` for network failures on
+  purpose: a remote call is not known to be idempotent.
+
+Open question for Krishaan: should `RemoteWorker` let the remote side mark an action
+idempotent, so its network failures can be retried?
