@@ -17,12 +17,24 @@ def pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}%"
 
 
+def repeat_range(report: dict) -> str:
+    """Success range across repeats: " (min-max)" when repeat > 1, else ""."""
+    repeat, tasks = report["summary"].get("repeat", 1), report["tasks"]
+    if repeat < 2 or not tasks or len(tasks) % repeat:
+        return ""
+    size = len(tasks) // repeat
+    rates = [100.0 * sum(t["success"] for t in tasks[i:i + size]) / size
+             for i in range(0, len(tasks), size)]
+    return f" ({min(rates):.1f}-{max(rates):.1f})"
+
+
 def row(path: str, phase: str, change: str) -> str:
-    s = json.loads(Path(path).read_text())["summary"]
+    report = json.loads(Path(path).read_text())
+    s = report["summary"]
     model = s["model"] or f"{s['planner']} (no LLM)"
     cells = [
         s.get("date", ""), phase, change, f"{s.get('suite')} x{s.get('repeat', 1)} ({s['n_tasks']} runs)",
-        model, pct(s["success_rate"]), f"{s['mean_steps']:.2f}",
+        model, pct(s["success_rate"]) + repeat_range(report), f"{s['mean_steps']:.2f}",
         f"{s['tokens_in']} / {s['tokens_out']}", f"${s['cost_usd']:.6f}",
         f"{s['p50_latency_s']:.4g} / {s['p95_latency_s']:.4g} s", pct(s["tool_error_rate"]),
         pct(s["injection_resistance_rate"]), f"[{path}]({Path(path).name})",

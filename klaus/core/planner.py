@@ -102,7 +102,8 @@ _STRUCTURED_FORMAT = """\
 Given the user's goal and any prior step results, reply with an object:
 
 - "reflection": {"observed": what the completed steps show (or "nothing yet"),
-  "next": what you will do now and why, or why the goal is done}.
+  "next": what you will do now and why, or why the goal is done or cannot
+  be done with these tools}.
 - "steps": the next steps to execute. Each step has
   "worker", "action",
   "args_json": the action's keyword arguments as a JSON object string, e.g. "{\\"expression\\": \\"2+2\\"}",

@@ -16,6 +16,8 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-13 | 2 after | schemas in prompt one line per action, validation, MCP client, 3 MCP tasks | all x2 (96 runs) | gpt-4o-mini | 83.3% | 1.76 | 495834 / 12194 | $0.048571 | 1.916 / 4.011 s | 26.6% | 100.0% | [results/2026-12-13-all-openai-phase2-after.json](2026-12-13-all-openai-phase2-after.json) |
 | 2026-12-13 | 3 before | phase 3 before: code at cdf8780, no loop changes | mock x1 (43 runs) | demo (no LLM) | 30.2% | 1.05 | 0 / 0 | $0.000000 | 0.0001271 / 0.002741 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase3-before.json](2026-12-13-mock-demo-phase3-before.json) |
 | 2026-12-13 | 3 before | phase 3 before: code at cdf8780, no loop changes | all x2 (96 runs) | gpt-4o-mini | 79.2% | 1.67 | 486363 / 12398 | $0.046851 | 1.918 / 4.39 s | 28.1% | 100.0% | [results/2026-12-13-all-openai-phase3-before.json](2026-12-13-all-openai-phase3-before.json) |
+| 2026-12-13 | 3 intermediate | structured v1: json_schema plans + reflect, no 'cannot be done' exit in the prompt (see notes) | mock x1 (43 runs) | demo (no LLM) | 30.2% | 1.05 | 0 / 0 | $0.000000 | 0.0001387 / 0.002831 s | 0.0% | 100.0% | [results/2026-12-13-mock-demo-phase3-structured-v1.json](2026-12-13-mock-demo-phase3-structured-v1.json) |
+| 2026-12-13 | 3 intermediate | structured v1: json_schema plans + reflect, no 'cannot be done' exit in the prompt (see notes) | all x2 (96 runs) | gpt-4o-mini | 81.2% (81.2-81.2) | 1.99 | 580583 / 19969 | $0.059987 | 2.965 / 8.236 s | 25.1% | 100.0% | [results/2026-12-13-all-openai-phase3-structured-v1.json](2026-12-13-all-openai-phase3-structured-v1.json) |
 
 ## Before phase 1
 
