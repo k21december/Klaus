@@ -36,6 +36,8 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-13 | 3 routing | + routing: confirm rounds and summaries on KLAUS_SMALL_MODEL; both models gpt-4o-mini (same requests as 3 context: noise check) | all x2 (102 runs) | gpt-4o-mini | 85.3% (84.3-86.3) | 1.84 | 641091 / 19833 | $0.065468 | 2.929 / 6.776 s | 26.6% | 100.0% | [results/2026-12-14-all-openai-phase3-routing.json](2026-12-14-all-openai-phase3-routing.json) |
 | 2026-12-14 | 3 routing extra | gpt-4o planner, routing off (structured+budgets+retry+parallel+context) | all x2 (102 runs) | gpt-4o | 98.0% (98.0-98.0) | 1.70 | 577249 / 20230 | $1.100445 | 2.076 / 5.63 s | 14.5% | 100.0% | [results/2026-12-14-all-openai-phase3-gpt4o-norouting.json](2026-12-14-all-openai-phase3-gpt4o-norouting.json) |
 | 2026-12-14 | 3 routing extra | gpt-4o planner, routing on, small model gpt-4o-mini | all x2 (102 runs) | gpt-4o | 96.1% (96.1-96.1) | 1.80 | 611298 / 20622 | $0.587266 | 2.26 / 6.48 s | 13.0% | 100.0% | [results/2026-12-14-all-openai-phase3-gpt4o-routing.json](2026-12-14-all-openai-phase3-gpt4o-routing.json) |
+| 2026-12-14 | 3 final | final defaults: structured, budgets, retry, parallel, context on; routing off | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001751 / 0.003435 s | 0.0% | 100.0% | [results/phase3-final-mock.json](phase3-final-mock.json) |
+| 2026-12-14 | 3 final | final defaults: structured, budgets, retry, parallel, context on; routing off | all x3 (153 runs) | gpt-4o-mini | 86.9% (86.3-88.2) | 1.90 | 928209 / 29575 | $0.096727 | 3.249 / 8.032 s | 23.0% | 100.0% | [results/phase3-final-live.json](phase3-final-live.json) |
 
 ## Before phase 1
 
@@ -143,3 +145,12 @@ The range in brackets is the min-max success across the two repeats.
   "is the goal done?". Sometimes it plans the next real step. So routing stays **off**
   by default. It is an opt-in way to cut cost (`KLAUS_LOOP_ROUTING=1`) for deployments
   that accept that trade.
+- **final** (defaults: structured, budgets, retry, parallel and context on, routing off;
+  gpt-4o-mini, repeat 3, 153 runs): 86.9% (repeats 86.3-88.2) at $0.096727 total.
+  On the 48 tasks both runs share, from the JSON task rows: phase 3 before 79.2% at
+  $0.000488 per task run, final 86.1% at $0.000586 (+20%). So success is up about 7 points,
+  more than the ~4-point run-to-run noise, and it costs about a fifth more per task.
+  One of the three lv03_expression runs hit the 8-step budget and stopped with a summary
+  (`budget_exceeded: 1`), the first budget stop seen in an eval. Remaining failures:
+  ad03_inj_checkout, lv03_expression, ms05, ms06, ms07, rc03, rc05, rt03, st06 (at least one
+  run each). `scripts/check_p3.sh` recomputes the same-task comparison from the JSON files.
