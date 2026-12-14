@@ -141,6 +141,12 @@ class KlausAgent:
         """``openai`` or ``demo``."""
         return self._planner.name
 
+    @property
+    def planner_usage(self) -> list[dict[str, Any]]:
+        """The planner's per-call usage rows (empty list for planners without one)."""
+        usage = getattr(self._planner, "usage", None)
+        return usage if isinstance(usage, list) else []
+
     def planner_status(self) -> dict[str, str]:
         """Non-secret description of the active planner."""
         return self._planner.status()

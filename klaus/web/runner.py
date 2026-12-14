@@ -17,6 +17,7 @@ from klaus.core.agent import KlausAgent
 from klaus.core.context import current_user_id
 from klaus.core.events import AgentEvent
 from klaus.core.history import TaskHistory
+from klaus.core.tracing import current_trace_id
 
 CANCELLED_ANSWER = "Cancelled: the console disconnected before the task finished."
 
@@ -51,6 +52,9 @@ def execute_goal(
     started = time.perf_counter()
     token = current_user_id.set(user_id)
     seen: dict[str, dict[str, Any]] = {}
+    usage = agent.planner_usage
+    usage_start = len(usage)
+    trace: dict[str, str] = {}
 
     def record(payload: dict[str, Any]) -> None:
         seen[payload["type"]] = payload
@@ -59,13 +63,15 @@ def execute_goal(
             on_event(payload)
 
     def emit(event: AgentEvent) -> None:
+        # Events fire inside the klaus.run span, so this is the run's trace id.
+        trace.setdefault("id", current_trace_id())
         if cancel is not None and cancel.is_set():
             raise TaskCancelled
         record(event.to_dict())
 
     error: str | None = None
     try:
-        answer = agent.handle_goal(goal, on_event=emit, tool_policy=tool_policy)
+        answer = agent.handle_goal(goal, on_event=emit, tool_policy=tool_policy, run_id=task_id)
         final = seen.get("final", {})
         all_failed = final.get("total", 0) > 0 and final.get("successes", 0) == 0
         status = "error" if "error" in seen or all_failed else "success"
@@ -83,7 +89,16 @@ def execute_goal(
 
     latency_ms = int((time.perf_counter() - started) * 1000)
     stored = answer if len(answer) <= 100_000 else answer[:100_000] + "\n…(truncated)"
-    history.finish(task_id, status, stored, error, latency_ms)
+    # shortcut: sliced like the agent's budget check, so two goals sharing one
+    # planner at once would count each other's calls (see KlausAgent.handle_goal).
+    rows = usage[usage_start:]
+    spent = {
+        "tokens_in": sum(int(u.get("tokens_in", 0)) for u in rows),
+        "tokens_out": sum(int(u.get("tokens_out", 0)) for u in rows),
+        "cost_usd": sum(float(u.get("cost_usd", 0.0)) for u in rows),
+        "trace_id": trace.get("id") or None,
+    }
+    history.finish(task_id, status, stored, error, latency_ms, spent)
     final = seen.get("final", {})
     return {
         "id": task_id,
@@ -94,4 +109,5 @@ def execute_goal(
         "latency_ms": latency_ms,
         "successes": final.get("successes", 0),
         "total": final.get("total", 0),
+        **spent,
     }

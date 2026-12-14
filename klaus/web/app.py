@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from klaus import __version__
+from klaus.core import tracing
 from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.history import TaskHistory
@@ -426,6 +427,41 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="No task with that id.")
         return record
+
+    @app.get("/api/costs")
+    def costs(request: Request, by: str = "task", limit: int = 100) -> dict[str, Any]:
+        """Tokens and $ per task, user or day. Owner only: it shows every account."""
+        user = _user_from_request(request)
+        if not user["is_owner"]:
+            raise HTTPException(status_code=403, detail="Cost accounting is owner only.")
+        try:
+            return _history(request).costs(by, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    @app.get("/api/runs")
+    def runs(request: Request, limit: int = 40) -> dict[str, Any]:
+        """Recent runs for the run viewer: every account's for the owner, else your own."""
+        user = _user_from_request(request)
+        scope = None if user["is_owner"] else user["id"]
+        return {"runs": _history(request).list_recent(limit, user_id=scope)}
+
+    @app.get("/api/runs/{run_id}/trace")
+    def run_trace(run_id: str, request: Request) -> dict[str, Any]:
+        """The run's spans from its JSONL trace, in start order."""
+        user = _user_from_request(request)
+        scope = None if user["is_owner"] else user["id"]
+        record = _history(request).get(run_id, user_id=scope)
+        if record is None:
+            raise HTTPException(status_code=404, detail="No run with that id.")
+        trace_id = record.get("trace_id") or ""
+        path = tracing.trace_dir() / f"{trace_id}.jsonl"
+        # trace_id comes from our own DB row, but keep the path inside the trace dir.
+        if not trace_id.isalnum() or not path.is_file():
+            raise HTTPException(status_code=404, detail="No trace stored for this run.")
+        spans = sorted(tracing.read_trace(path), key=lambda span: span["start_ns"])
+        return {"run": {k: v for k, v in record.items() if k != "events"},
+                "trace_id": trace_id, "replay": tracing.replay(spans), "spans": spans}
 
     @app.post("/api/tasks")
     async def create_task(body: GoalIn, request: Request) -> dict[str, Any]:

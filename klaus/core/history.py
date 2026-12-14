@@ -90,6 +90,13 @@ class TaskHistory:
                 conn.execute(
                     "ALTER TABLE tasks ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local'"
                 )
+            # Phase 5 cost accounting: per-run usage and the trace that holds it.
+            for column, kind in (("tokens_in", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("tokens_out", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("cost_usd", "REAL NOT NULL DEFAULT 0"),
+                                 ("trace_id", "TEXT")):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
 
     def create_user(self, email: str, password_hash: str, *, is_owner: bool = False) -> str:
         """Insert a user. Raises ``ValueError`` if the email is taken."""
@@ -231,17 +238,44 @@ class TaskHistory:
         result: str,
         error: str | None,
         latency_ms: int,
+        usage: dict[str, Any] | None = None,
     ) -> None:
-        """Mark a task complete."""
+        """Mark a task complete. ``usage``: tokens_in, tokens_out, cost_usd, trace_id."""
+        usage = usage or {}
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 UPDATE tasks
-                SET status = ?, result = ?, error = ?, finished_at = ?, latency_ms = ?
+                SET status = ?, result = ?, error = ?, finished_at = ?, latency_ms = ?,
+                    tokens_in = ?, tokens_out = ?, cost_usd = ?, trace_id = ?
                 WHERE id = ?
                 """,
-                (status, result, error, _utcnow(), latency_ms, task_id),
+                (status, result, error, _utcnow(), latency_ms,
+                 int(usage.get("tokens_in", 0)), int(usage.get("tokens_out", 0)),
+                 float(usage.get("cost_usd", 0.0)), usage.get("trace_id"), task_id),
             )
+
+    def costs(self, by: str, user_id: str | None = None, limit: int = 100) -> dict[str, Any]:
+        """Tokens and $ grouped by ``task``, ``user`` (email) or ``day`` (UTC), plus a total."""
+        key = {"task": "t.id", "user": "COALESCE(u.email, t.user_id)",
+               "day": "substr(t.created_at, 1, 10)"}.get(by)
+        if key is None:
+            raise ValueError("by must be task, user or day")
+        where, args = ("WHERE t.user_id = ?", [user_id]) if user_id else ("", [])
+        sums = ("COUNT(*) AS tasks, SUM(t.tokens_in) AS tokens_in, "
+                "SUM(t.tokens_out) AS tokens_out, SUM(t.cost_usd) AS cost_usd")
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT {key} AS key, {sums} FROM tasks t LEFT JOIN users u ON u.id = t.user_id "
+                f"{where} GROUP BY key ORDER BY MAX(t.created_at) DESC LIMIT ?",
+                (*args, max(1, min(limit, 1000))),
+            ).fetchall()
+            total = conn.execute(f"SELECT {sums} FROM tasks t {where}", args).fetchone()
+        return {
+            "by": by,
+            "rows": [dict(row) for row in rows],
+            "total": {k: (total[k] or 0) for k in ("tasks", "tokens_in", "tokens_out", "cost_usd")},
+        }
 
     def cancel_unfinished(self) -> int:
         """Close rows left ``running`` by a previous process. Returns the count.
@@ -270,7 +304,8 @@ class TaskHistory:
             if user_id is None:
                 rows = conn.execute(
                     """
-                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms
+                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms,
+                           user_id, tokens_in, tokens_out, cost_usd, trace_id
                     FROM tasks
                     ORDER BY created_at DESC
                     LIMIT ?
@@ -280,7 +315,8 @@ class TaskHistory:
             else:
                 rows = conn.execute(
                     """
-                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms
+                    SELECT id, goal, status, result, error, created_at, finished_at, latency_ms,
+                           user_id, tokens_in, tokens_out, cost_usd, trace_id
                     FROM tasks
                     WHERE user_id = ?
                     ORDER BY created_at DESC
@@ -335,4 +371,9 @@ def _summary(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": row["created_at"],
         "finished_at": row["finished_at"],
         "latency_ms": row["latency_ms"],
+        "user_id": row["user_id"],
+        "tokens_in": row["tokens_in"],
+        "tokens_out": row["tokens_out"],
+        "cost_usd": row["cost_usd"],
+        "trace_id": row["trace_id"],
     }

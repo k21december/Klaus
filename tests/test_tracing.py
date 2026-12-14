@@ -126,3 +126,45 @@ def test_parallel_tool_spans_are_children_of_the_run(monkeypatch, tmp_path) -> N
     assert len(tools) == 2 and all(t["parent_id"] == run["span_id"] for t in tools)
     assert {json.loads(t["attributes"]["klaus.args"])["text"] for t in tools} == {"a", "b"}
     assert path.stem == seen[0]
+
+
+def test_api_costs_match_span_costs(monkeypatch, tmp_path) -> None:
+    from fastapi.testclient import TestClient
+
+    from klaus.core.agent import KlausAgent
+    from klaus.web.app import create_app
+    from klaus.web.auth import hash_password, reset_limits
+
+    owner = {"email": "owner@example.com", "password": "correct-horse"}
+    monkeypatch.setenv("KLAUS_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("KLAUS_TRACE_DIR", str(tmp_path / "traces"))
+    monkeypatch.setenv("KLAUS_OWNER_EMAIL", owner["email"])
+    monkeypatch.setenv("KLAUS_OWNER_PASSWORD", owner["password"])
+    _fake_openai(monkeypatch)
+    reset_limits()
+    agent = KlausAgent(planner=OpenAIPlanner(model="gpt-4o-mini", temperature=0))
+    with TestClient(create_app(agent=agent)) as client:
+        client.app.state.history.create_user("guest@example.com", hash_password("longpassword"))
+        assert client.post("/api/auth/login", json=owner).status_code == 200
+        ids = [client.post("/api/tasks", json={"goal": f"goal {i}"}).json()["id"]
+               for i in range(3)]
+        span_cost = trace_totals(tmp_path / "traces")["cost_usd"]
+        assert span_cost > 0
+        for by in ("task", "user", "day"):
+            body = client.get(f"/api/costs?by={by}").json()
+            assert abs(body["total"]["cost_usd"] - span_cost) < 1e-6
+            assert abs(sum(r["cost_usd"] for r in body["rows"]) - span_cost) < 1e-6
+        assert client.get("/api/costs?by=week").status_code == 422
+        runs = client.get("/api/runs").json()["runs"]
+        assert {r["id"] for r in runs} == set(ids)
+        trace = client.get(f"/api/runs/{ids[0]}/trace").json()
+        names = [s["name"] for s in trace["spans"]]
+        assert names[0] == "klaus.run" and "llm.plan" in names
+
+        client.post("/api/auth/logout")
+        guest = {"email": "guest@example.com", "password": "longpassword"}
+        assert client.post("/api/auth/login", json=guest).status_code == 200
+        assert client.get("/api/costs?by=task").status_code == 403
+        assert client.get("/api/runs").json()["runs"] == []
+        assert client.get(f"/api/runs/{ids[0]}/trace").status_code == 404
+    reset_limits()

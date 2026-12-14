@@ -65,6 +65,10 @@ def span_record(span: ReadableSpan) -> dict[str, Any]:
         "duration_ms": round((end - start) / 1e6, 3),
         "status": span.status.status_code.name,
         "attributes": dict(span.attributes or {}),
+        "events": [
+            {"name": e.name, "time_ns": e.timestamp, "attributes": dict(e.attributes or {})}
+            for e in span.events
+        ],
         "resource": span.resource.attributes.get("service.name"),
     }
 
@@ -186,3 +190,111 @@ def trace_totals(folder: Path) -> dict[str, Any]:
                 totals["tokens_in"] += int(attrs.get("llm.tokens_in", 0))
                 totals["tokens_out"] += int(attrs.get("llm.tokens_out", 0))
     return totals
+
+
+def replay(spans: list[dict[str, Any]]) -> dict[str, Any]:
+    """Turn a trace into the ordered steps of a run, for ``klaus trace`` and the run viewer.
+
+    LLM and tool calls come from their spans (tokens, cost, args, result,
+    error, retries, queue wait); plans, reflections, denied steps and the
+    final answer come from the ``klaus.event`` events on the run span.
+    """
+    steps: list[dict[str, Any]] = []
+    root = next((s for s in spans if s["parent_id"] is None), spans[0] if spans else None)
+    for span in spans:
+        a = span["attributes"]
+        if span["name"].startswith("llm."):
+            steps.append({
+                "kind": "llm", "t": span["start_ns"], "purpose": a.get("llm.purpose", ""),
+                "model": a.get("llm.model", ""), "tokens_in": a.get("llm.tokens_in", 0),
+                "tokens_out": a.get("llm.tokens_out", 0), "cost_usd": a.get("llm.cost_usd", 0.0),
+                "duration_ms": span["duration_ms"], "error": a.get("klaus.error", ""),
+            })
+        elif span["name"].startswith("tool."):
+            wait = next((c["attributes"].get("klaus.queue_wait_s") for c in spans
+                         if c["parent_id"] == span["span_id"] and c["name"] == "queue.execute"),
+                        a.get("klaus.queue_wait_s"))
+            steps.append({
+                "kind": "tool", "t": span["start_ns"], "worker": a.get("klaus.worker", ""),
+                "action": a.get("klaus.action", ""), "args": json.loads(a.get("klaus.args") or "{}"),
+                "status": a.get("klaus.status", ""), "result": a.get("klaus.result", ""),
+                "error": a.get("klaus.error", ""), "retries": a.get("klaus.retries", 0),
+                "duration_ms": span["duration_ms"], "queue_wait_s": wait,
+            })
+        elif span["name"] == "klaus.run":
+            for event in span.get("events", []):
+                kind = event["attributes"].get("type")
+                data = json.loads(event["attributes"].get("data") or "{}")
+                base = {"kind": kind, "t": event["time_ns"]}
+                if kind == "plan":
+                    steps.append({**base, "round": data.get("round"), "steps": data.get("steps", [])})
+                elif kind == "reflect":
+                    steps.append({**base, "observed": data.get("observed", ""),
+                                  "next": data.get("next", "")})
+                elif kind == "tool_result" and "not available on this account" in str(
+                        data.get("error", "")):
+                    steps.append({**base, "kind": "tool", "worker": data.get("worker", ""),
+                                  "action": data.get("action", ""), "args": {},
+                                  "status": "denied", "result": "", "error": data["error"],
+                                  "retries": 0, "duration_ms": 0, "queue_wait_s": None})
+                elif kind == "final":
+                    steps.append({**base, "answer": data.get("result", ""),
+                                  "successes": data.get("successes", 0),
+                                  "total": data.get("total", 0),
+                                  "latency_ms": data.get("latency_ms", 0)})
+                elif kind == "error":
+                    steps.append({**base, "message": data.get("message", "")})
+    steps.sort(key=lambda step: step["t"])
+    llm = [s for s in steps if s["kind"] == "llm"]
+    attrs = root["attributes"] if root else {}
+    return {
+        "trace_id": root["trace_id"] if root else "",
+        "run_id": attrs.get("klaus.run_id", ""),
+        "goal": next((s["attributes"].get("klaus.goal") for s in spans
+                      if s["name"] == "klaus.run"), ""),
+        "steps": steps,
+        "totals": {
+            "llm_calls": len(llm),
+            "tokens_in": sum(int(s["tokens_in"]) for s in llm),
+            "tokens_out": sum(int(s["tokens_out"]) for s in llm),
+            "cost_usd": sum(float(s["cost_usd"]) for s in llm),
+            "tool_calls": sum(1 for s in steps if s["kind"] == "tool"),
+            "duration_ms": root["duration_ms"] if root else 0,
+        },
+    }
+
+
+def render_replay(run: dict[str, Any]) -> str:
+    """Plain-text replay for the terminal."""
+    lines = [f"run {run['run_id']}  trace {run['trace_id']}", f"goal: {run['goal']}", ""]
+    for n, s in enumerate(run["steps"], 1):
+        kind = s["kind"]
+        if kind == "llm":
+            err = f"  ERROR {s['error']}" if s["error"] else ""
+            lines.append(f"{n:>3}. llm {s['purpose']:<9} {s['model']}  in={s['tokens_in']} "
+                         f"out={s['tokens_out']}  ${s['cost_usd']:.6f}  {s['duration_ms']:.0f} ms{err}")
+        elif kind == "plan":
+            calls = ", ".join(f"{p['worker']}.{p['action']}" for p in s["steps"]) or "(no steps)"
+            lines.append(f"{n:>3}. plan round {s['round']}: {calls}")
+        elif kind == "tool":
+            args = json.dumps(s["args"])[:200]
+            extra = f"  retries={s['retries']}" if s["retries"] else ""
+            if s.get("queue_wait_s") is not None:
+                extra += f"  queue_wait={float(s['queue_wait_s']):.3f}s"
+            lines.append(f"{n:>3}. tool {s['worker']}.{s['action']} {args}  -> {s['status']}  "
+                         f"{s['duration_ms']:.0f} ms{extra}")
+            body = s["result"] if s["status"] == "success" else s["error"]
+            if body:
+                lines.append("       " + body.replace("\n", " ")[:300])
+        elif kind == "reflect":
+            lines.append(f"{n:>3}. reflect: saw {s['observed'][:150]!r}; next {s['next'][:150]!r}")
+        elif kind == "final":
+            lines.append(f"{n:>3}. final ({s['successes']}/{s['total']} steps ok, "
+                         f"{s['latency_ms']} ms): {s['answer'][:400]}")
+        elif kind == "error":
+            lines.append(f"{n:>3}. error: {s['message'][:400]}")
+    t = run["totals"]
+    lines += ["", f"total: {t['llm_calls']} LLM calls, {t['tokens_in']} in / {t['tokens_out']} out "
+                  f"tokens, ${t['cost_usd']:.6f}; {t['tool_calls']} tool calls; "
+                  f"{t['duration_ms']:.0f} ms"]
+    return "\n".join(lines)

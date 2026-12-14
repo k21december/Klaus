@@ -133,6 +133,23 @@ def _worker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _trace(args: argparse.Namespace) -> int:
+    from klaus.core import tracing
+
+    path = tracing.find_trace(args.run_id, Path(args.dir) if args.dir else None)
+    if path is None:
+        print(f"No trace for {args.run_id!r} under {args.dir or 'KLAUS_TRACE_DIR and '
+              'results/traces'}.", file=sys.stderr)
+        return 1
+    spans = sorted(tracing.read_trace(path), key=lambda span: span["start_ns"])
+    if args.run_id != path.stem:
+        # A run id (eval task, web task) inside a file: keep only that run's trace.
+        spans = [s for s in spans if s["trace_id"] == path.stem]
+    print(tracing.render_replay(tracing.replay(spans)))
+    print(f"(from {path})")
+    return 0
+
+
 def _mcp_serve(args: argparse.Namespace) -> int:
     import logging
 
@@ -184,6 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     wk.add_argument("--port", type=int, default=0, help="Port for /run (0 = any free port).")
     wk.add_argument("--advertise", help="Callback URL the app should use (default http://host:port).")
     wk.set_defaults(func=_worker)
+
+    tr = sub.add_parser("trace", help="Replay a run step by step from its trace.")
+    tr.add_argument("run_id", help="Trace id, eval run id (e.g. st01_calc-r1) or web task id.")
+    tr.add_argument("--dir", help="Trace folder (default: KLAUS_TRACE_DIR, then results/traces).")
+    tr.set_defaults(func=_trace)
 
     ms = sub.add_parser("mcp-serve", help="Expose workers as MCP tools over stdio.")
     ms.add_argument("--owner", action="store_true",
