@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   connectConsole,
+  decideApproval,
   fetchHealth,
   fetchMe,
   fetchTasks,
@@ -14,6 +15,7 @@ import {
 import { applyEvent } from "./events";
 import { RunList, RunViewer } from "./RunViewer";
 import type {
+  ApprovalRequest,
   ConnectionState,
   Health,
   Integrations,
@@ -523,6 +525,38 @@ function HistoryList({
   );
 }
 
+function ApprovalPrompt({ request }: { request: ApprovalRequest }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const decide = (approve: boolean) => {
+    setBusy(true);
+    decideApproval(request.id, approve).catch((err: Error) => {
+      setError(err.message);
+      setBusy(false);
+    });
+  };
+  return (
+    <div className="approval" role="alertdialog" aria-label="Approval needed">
+      <p>
+        <strong>Approval needed</strong> ({request.reason}):{" "}
+        <code>
+          {request.worker}.{request.action}
+        </code>
+      </p>
+      {Object.keys(request.args).length ? <pre>{JSON.stringify(request.args)}</pre> : null}
+      <div className="approval-actions">
+        <button type="button" disabled={busy} onClick={() => decide(true)}>
+          Approve
+        </button>
+        <button type="button" className="ghost" disabled={busy} onClick={() => decide(false)}>
+          Deny
+        </button>
+      </div>
+      {error ? <p className="form-error">{error}</p> : null}
+    </div>
+  );
+}
+
 function Transcript({
   turns,
   onExample,
@@ -590,6 +624,7 @@ function Transcript({
               <span className="dot running" /> Planning
             </p>
           ) : null}
+          {turn.approval ? <ApprovalPrompt request={turn.approval} /> : null}
           {turn.answer ? (
             <div className={`bubble agent ${turn.status}`} role={turn.status === "error" ? "alert" : undefined}>
               <span className="who">{turn.status === "error" ? "Klaus · error" : "Klaus"}</span>

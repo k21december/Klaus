@@ -16,6 +16,7 @@ falls back to keywords when no OpenAI key is configured.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ import discord
 from openai import OpenAI
 
 from klaus.core import notifier
+from klaus.core.approvals import Approvals, timeout_s
 from klaus.core.config import config
 from klaus.core.context import current_user_id
 from klaus.core.policy import load_workspace, policy_for
@@ -274,6 +276,70 @@ def is_discord_owner(author_id: object) -> bool:
     return bool(owner_id) and str(author_id) == owner_id
 
 
+class ApprovalView(discord.ui.View):
+    """Approve/Deny buttons under an ``approval_required`` message.
+
+    Only ``DISCORD_OWNER_ID`` may press them; anyone else gets an ephemeral
+    refusal and the request stays pending. The decision goes through the
+    same ``Approvals.decide`` as the web endpoint, so the first one wins.
+    """
+
+    def __init__(self, approvals: Approvals, approval_id: str, timeout: float) -> None:
+        super().__init__(timeout=timeout)
+        self.approvals = approvals
+        self.approval_id = approval_id
+
+    async def _decide(self, interaction: discord.Interaction, approved: bool) -> None:
+        if not is_discord_owner(interaction.user.id):
+            await interaction.response.send_message(
+                "Only the owner of this Klaus can approve or deny.", ephemeral=True)
+            return
+        changed = self.approvals.decide(
+            self.approval_id, approved, f"discord:{interaction.user.id}")
+        verdict = "Approved" if approved else "Denied"
+        await interaction.response.send_message(
+            verdict if changed else "Already decided or timed out.")
+        self.stop()
+
+    @discord.ui.button(label="Approve", style=discord.ButtonStyle.success)
+    async def approve(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self._decide(interaction, True)
+
+    @discord.ui.button(label="Deny", style=discord.ButtonStyle.danger)
+    async def deny(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self._decide(interaction, False)
+
+
+_approvals: Approvals | None = None
+
+
+def approvals() -> Approvals:
+    """One broker per bot process, on the same SQLite file as the web app."""
+    global _approvals
+    if _approvals is None:
+        from klaus.core.history import TaskHistory
+
+        _approvals = Approvals(TaskHistory())
+    return _approvals
+
+
+def discord_approver(message: discord.Message, loop: asyncio.AbstractEventLoop):
+    """Approver for a run in a worker thread: post the buttons on the loop, then block."""
+    broker = approvals()
+    guild = getattr(message, "guild", None)
+
+    def post(request: dict) -> None:
+        text = (f"Approval needed ({request['reason']}): "
+                f"{request['worker']}.{request['action']} {json.dumps(request['args'])[:500]}")
+
+        async def send() -> None:  # a View must be built on the event loop
+            await message.channel.send(text, view=ApprovalView(broker, request["id"], timeout_s()))
+
+        asyncio.run_coroutine_threadsafe(send(), loop).result(30)
+
+    return broker.approver(workspace=str(guild.id) if guild else "dm", on_pending=post)
+
+
 @client.event
 async def on_ready() -> None:
     """Log when the bot is online and register with the notifier."""
@@ -347,7 +413,11 @@ async def on_message(message: discord.Message) -> None:
             # Non-owners keep their own notes instead of reading the owner's.
             token = current_user_id.set("local" if owner else f"discord:{message.author.id}")
             try:
-                result = agent.handle_goal(user_query, tool_policy=discord_policy(message, owner))
+                # In a thread, so the event loop stays free to deliver button clicks
+                # while an approval blocks the run.
+                result = await asyncio.to_thread(
+                    agent.handle_goal, user_query, tool_policy=discord_policy(message, owner),
+                    approver=discord_approver(message, asyncio.get_running_loop()))
             finally:
                 current_user_id.reset(token)
             # Split long results across multiple messages.

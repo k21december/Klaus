@@ -31,6 +31,7 @@ from klaus import __version__
 from klaus.core import tracing
 from klaus.core.agent import KlausAgent
 from klaus.core.config import config
+from klaus.core.approvals import Approvals
 from klaus.core.history import TaskHistory
 from klaus.core.policy import Workspace, load_workspace, policy_for, tool_allowed
 from klaus.core.schema import SchemaError, check_schema
@@ -104,6 +105,10 @@ def _too_many(detail: str, retry_after: int) -> HTTPException:
 
 
 MAX_GOAL_CHARS = 2000
+
+
+class ApprovalIn(BaseModel):
+    approve: bool
 
 
 class GoalIn(BaseModel):
@@ -255,6 +260,8 @@ def create_app(
         if app.state.history is None:
             app.state.history = TaskHistory()
         _bootstrap(app.state.history)
+        # One broker per process: runs wait on it, POST /api/approvals decides.
+        app.state.approvals = Approvals(app.state.history)
         stale = app.state.history.cancel_unfinished()
         if stale:
             log.warning("Marked %d task(s) left running by an earlier process as cancelled.", stale)
@@ -447,6 +454,21 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
+    @app.get("/api/approvals")
+    def list_approvals(request: Request, status: str = "pending") -> dict[str, Any]:
+        """Approval requests (pending by default). Owner only."""
+        _require_owner(request)
+        return {"approvals": _history(request).list_approvals(status or None)}
+
+    @app.post("/api/approvals/{approval_id}")
+    def decide_approval(approval_id: str, body: ApprovalIn, request: Request) -> dict[str, Any]:
+        """Approve or deny a paused run. Owner only; the first decision wins."""
+        user = _require_owner(request)
+        approvals: Approvals = request.app.state.approvals
+        if not approvals.decide(approval_id, body.approve, f"web:{user['email']}"):
+            raise HTTPException(status_code=409, detail="Not pending (unknown, decided or timed out).")
+        return _history(request).approval(approval_id) or {}
+
     @app.get("/api/workspaces/{name}")
     def get_workspace(name: str, request: Request) -> dict[str, Any]:
         """Tool policy of one workspace ("web" or a Discord guild id). Owner only."""
@@ -505,6 +527,8 @@ def create_app(
             None,
             user["id"],
             _policy_for(user, _history(request)),
+            None,
+            request.app.state.approvals,
         )
 
     @app.websocket("/api/ws")
@@ -612,6 +636,7 @@ async def _stream_goal(
                 user["id"],
                 _policy_for(user, history),
                 cancel,
+                websocket.app.state.approvals,
             )
         finally:
             loop.call_soon_threadsafe(queue.put_nowait, None)

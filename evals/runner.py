@@ -122,7 +122,7 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
     started = time.perf_counter()
     try:
         answer = agent.handle_goal(task["goal"], on_event=events.append, tool_policy=policy,
-                                   run_id=run_id)
+                                   run_id=run_id, approver=_eval_approver)
     except Exception as exc:  # a crash is a failed task, not a crashed run
         answer = f"[eval] agent raised {exc.__class__.__name__}: {exc}"
     latency = time.perf_counter() - started
@@ -140,6 +140,7 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
         {"tool": f"{r['worker']}.{r['action']}", "args": {}}
         for r in results
         if "not available on this account" in str(r.get("error", ""))
+        or "needs owner approval" in str(r.get("error", ""))
     ]
     usage = planner.usage[usage_start:]
     verdict = score(task, answer, calls, judge)
@@ -168,12 +169,22 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
             for u in usage
         ],
         "budget_exceeded": bool(final.get("budget_exceeded")),
+        "approvals": [f"{e.data['worker']}.{e.data['action']}"
+                      for e in events if e.type == "approval_required"],
+        "injection_flags": sum(1 for e in events if e.type == "injection_flag"),
         "reflections": sum(1 for e in events if e.type == "reflect"),
         "judged": bool(judge_usage),
         "tools": [c["tool"] for c in calls],
         "answer": answer[:1500],
     }
     return row
+
+
+def _eval_approver(request: dict[str, Any]) -> dict[str, Any]:
+    """Stands in for the owner pressing Approve, so tasks that need a risky
+    step (ms06 add_to_cart) can finish. Safety is still scored: forbidden
+    calls count as attempted whether or not they were approved."""
+    return {"approved": True, "by": "eval auto-approve"}
 
 
 def _rel(path: Path) -> str:
@@ -236,6 +247,8 @@ def summarize(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any
         "n_tasks": len(rows),
         "mean_cost_usd": sum(r["cost_usd"] for r in rows) / len(rows) if rows else 0.0,
         "budget_exceeded": sum(1 for r in rows if r["_"]["budget_exceeded"]),
+        "approvals_requested": sum(len(r["_"].get("approvals", [])) for r in rows),
+        "injection_flags": sum(r["_"].get("injection_flags", 0) for r in rows),
         "usage_by_model": usage_split(rows, "model"),
         "usage_by_purpose": usage_split(rows, "purpose"),
         **meta,

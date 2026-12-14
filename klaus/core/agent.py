@@ -25,16 +25,18 @@ import json
 import logging
 import random
 import time
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 from klaus.core import tracing
+from klaus.core.approvals import Approver, deny_all
 from klaus.core.config import config
 from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
-from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, policy_for
+from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, approval_reason, policy_for
 from klaus.core.registry import WorkerRegistry
 from klaus.core.schema import SchemaError, check_args, scopes_of
 
@@ -158,6 +160,7 @@ class KlausAgent:
         tool_policy: ToolPolicy | None = None,
         budget: Budget | None = None,
         run_id: str = "",
+        approver: Approver | None = None,
     ) -> str:
         """Plan and execute ``goal`` inside one ``klaus.run`` trace span.
 
@@ -185,7 +188,7 @@ class KlausAgent:
                 if on_event is not None:
                     on_event(event)
 
-            answer = self._handle_goal(goal, traced, tool_policy, budget)
+            answer = self._handle_goal(goal, traced, tool_policy, budget, approver)
             span.set_attribute("klaus.answer", answer[:2000])
             return answer
 
@@ -195,6 +198,7 @@ class KlausAgent:
         on_event: OnEvent | None = None,
         tool_policy: ToolPolicy | None = None,
         budget: Budget | None = None,
+        approver: Approver | None = None,
     ) -> str:
         """Plan and execute ``goal``.
 
@@ -208,7 +212,11 @@ class KlausAgent:
         (default-deny); owner paths pass ``policy_for(True)`` explicitly.
 
         ``budget`` overrides the env limits for this call; it only applies
-        when ``KLAUS_LOOP_BUDGETS`` is on. The phase 3 flags are read here,
+        when ``KLAUS_LOOP_BUDGETS`` is on.
+
+        ``approver`` is asked, after the policy and before ``run()``, about
+        each call that needs a human (``policy.approval_reason``). Without
+        one, such calls are denied. The phase 3 flags are read here,
         once per goal, so a test or an eval run can flip them with env vars.
         """
         if tool_policy is None:
@@ -339,11 +347,16 @@ class KlausAgent:
                 # Checked per step, in plan order, before anything in the
                 # batch starts; a denial ends the round after the steps
                 # before it, like the sequential loop.
-                denied_step = None
+                denied_step, denied_why = None, BLOCKED_MESSAGE
                 runnable = []
                 for step in batch:
                     if not allowed(step["worker"], step["action"]):
                         denied_step = step
+                        break
+                    # Approval gate: same place, same effect as a policy denial.
+                    refusal = self._approval(step, on_event, approver)
+                    if refusal:
+                        denied_step, denied_why = step, refusal
                         break
                     runnable.append(step)
                 room = budget.max_steps - iteration
@@ -408,7 +421,7 @@ class KlausAgent:
                         denied_step["worker"],
                         denied_step["action"],
                         denied_step["reason"],
-                        BLOCKED_MESSAGE,
+                        denied_why,
                     )
                     history.append(denied)
                     self._emit(
@@ -432,6 +445,40 @@ class KlausAgent:
             history.append({"step": "budget_exceeded", "status": "stopped", **_public_stop(stop)})
         self._emit_final(on_event, answer, history, started, stop)
         return answer
+
+    def _approval(
+        self, step: dict[str, Any], on_event: OnEvent | None, approver: Approver | None
+    ) -> str | None:
+        """Pause for a human when the call needs one. Returns why it was denied, or None.
+
+        Emits ``approval_required`` before asking and ``approval`` with the
+        decision. No approver, an approver error and a timeout all deny.
+        """
+        reason = approval_reason(self._schema(step["worker"], step["action"]), step["kwargs"])
+        if reason is None:
+            return None
+        request = {
+            "id": uuid.uuid4().hex,
+            "worker": step["worker"],
+            "action": step["action"],
+            "args": _public_kwargs(step["kwargs"]),
+            "reason": reason,
+            "step_reason": step["reason"],
+        }
+        self._emit(on_event, AgentEvent("approval_required", dict(request)))
+        try:
+            decision = (approver or deny_all)(request)
+        except Exception as exc:
+            log.exception("Approver failed; denying")
+            decision = {"approved": False, "by": f"approver error ({exc.__class__.__name__})"}
+        approved = decision.get("approved") is True
+        by = str(decision.get("by", ""))
+        self._emit(on_event, AgentEvent(
+            "approval", {"id": request["id"], "approved": approved, "by": by}))
+        if approved:
+            return None
+        return (f"denied: {step['worker']}.{step['action']} needs owner approval ({reason}) "
+                f"and was not approved (decided by {by or 'nobody'}). Do not retry it.")
 
     def _schema(self, worker_name: str, action: str) -> dict[str, Any] | None:
         try:

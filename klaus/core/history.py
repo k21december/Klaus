@@ -97,6 +97,24 @@ class TaskHistory:
                                  ("trace_id", "TEXT")):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
+            # Approval requests and who decided them (klaus/core/approvals.py).
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS approvals (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL DEFAULT '',
+                    workspace TEXT NOT NULL DEFAULT '',
+                    worker TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    args_json TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    decided_by TEXT,
+                    created_at TEXT NOT NULL,
+                    decided_at TEXT
+                )
+                """
+            )
             # Per-workspace tool policy (klaus/core/policy.py, Workspace).
             conn.execute(
                 """
@@ -206,6 +224,48 @@ class TaskHistory:
             return
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(raw),))
+
+    def create_approval(self, request: dict[str, Any], *, task_id: str = "",
+                        workspace: str = "") -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO approvals (id, task_id, workspace, worker, action, args_json,
+                                       reason, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (request["id"], task_id, workspace, request["worker"], request["action"],
+                 json.dumps(request.get("args", {})), request.get("reason", ""), _utcnow()),
+            )
+
+    def decide_approval(self, approval_id: str, status: str, decided_by: str) -> bool:
+        """Set a pending approval's outcome. False if it was not pending (first one wins)."""
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? "
+                "WHERE id = ? AND status = 'pending'",
+                (status, decided_by, _utcnow(), approval_id),
+            )
+        return cursor.rowcount == 1
+
+    def approval(self, approval_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        if row is None:
+            return None
+        record = dict(row)
+        record["args"] = json.loads(record.pop("args_json"))
+        return record
+
+    def list_approvals(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        query = "SELECT id FROM approvals"
+        params: tuple[Any, ...] = ()
+        if status:
+            query, params = query + " WHERE status = ?", (status,)
+        with self._lock, self._connect() as conn:
+            ids = [r["id"] for r in conn.execute(
+                query + " ORDER BY created_at DESC LIMIT ?", (*params, limit))]
+        return [a for a in (self.approval(i) for i in ids) if a]
 
     def workspace_config(self, name: str) -> dict[str, Any] | None:
         """The stored policy config for a workspace, or ``None`` (use the file default)."""

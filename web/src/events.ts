@@ -48,6 +48,13 @@ export function applyEvent(turn: Turn, event: ServerMessage): Turn {
       else steps[index] = done;
       return { ...turn, steps };
     }
+    case "approval_required":
+      return {
+        ...turn,
+        approval: { id: event.id, worker: event.worker, action: event.action, reason: event.reason, args: event.args },
+      };
+    case "approval":
+      return { ...turn, approval: null };
     case "final":
       return {
         ...turn,

@@ -503,3 +503,8 @@ textarea:focus, .login input:focus { border-color: rgba(214, 242, 92, 0.7); }
   .planner, .whoami { display: none; }
   .stage { padding: 12px 14px 16px; min-height: 70vh; }
 }
+
+.approval { border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.approval p { margin: 0 0 6px; }
+.approval pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 0 0 8px; }
+.approval-actions { display: flex; gap: 8px; }

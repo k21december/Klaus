@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from klaus.core.agent import KlausAgent
+from klaus.core.approvals import Approvals
 from klaus.core.context import current_user_id
 from klaus.core.events import AgentEvent
 from klaus.core.history import TaskHistory
@@ -34,6 +35,7 @@ def execute_goal(
     user_id: str = "local",
     tool_policy: Callable[[str, str], bool] | None = None,
     cancel: threading.Event | None = None,
+    approvals: Approvals | None = None,
 ) -> dict[str, Any]:
     """Execute ``goal``, persist the trace, and return a task record.
 
@@ -44,6 +46,9 @@ def execute_goal(
     every tool call it made failed; ``cancelled`` when ``cancel`` was set
     (checked each time the agent emits an event, so a running worker call
     finishes first); otherwise ``success``. The row never stays ``running``.
+
+    With ``approvals``, risky calls wait for the owner (``POST
+    /api/approvals/{id}``); without it they are denied.
     """
     task_id = history.create(goal, user_id=user_id)
     if on_event is not None:
@@ -71,7 +76,9 @@ def execute_goal(
 
     error: str | None = None
     try:
-        answer = agent.handle_goal(goal, on_event=emit, tool_policy=tool_policy, run_id=task_id)
+        approver = approvals.approver(task_id=task_id, workspace="web") if approvals else None
+        answer = agent.handle_goal(goal, on_event=emit, tool_policy=tool_policy, run_id=task_id,
+                                   approver=approver)
         final = seen.get("final", {})
         all_failed = final.get("total", 0) > 0 and final.get("successes", 0) == 0
         status = "error" if "error" in seen or all_failed else "success"

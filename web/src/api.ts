@@ -84,6 +84,17 @@ export async function fetchTasks(): Promise<TaskSummary[]> {
   return body.tasks;
 }
 
+/** Approve or deny a paused run (owner only). */
+export async function decideApproval(id: string, approve: boolean): Promise<void> {
+  const response = await fetch(url(`/api/approvals/${encodeURIComponent(id)}`), {
+    ...creds,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ approve }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+}
+
 export async function fetchRuns(): Promise<TaskSummary[]> {
   const response = await fetch(url("/api/runs"), creds);
   if (!response.ok) throw new Error(await readError(response));

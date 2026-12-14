@@ -90,6 +90,15 @@ export type Turn = {
   answer: string;
   status: "running" | "done" | "error";
   latencyMs: number | null;
+  approval?: ApprovalRequest | null;
+};
+
+export type ApprovalRequest = {
+  id: string;
+  worker: string;
+  action: string;
+  reason: string;
+  args: Record<string, string>;
 };
 
 // Mirrors the WebSocket contract in klaus/core/events.py. Change both together.
@@ -127,6 +136,8 @@ export type ServerMessage =
       total: number;
       latency_ms: number;
     }
+  | ({ type: "approval_required"; step_reason: string } & ApprovalRequest)
+  | { type: "approval"; id: string; approved: boolean; by: string }
   | { type: "error"; message: string; task_id?: string };
 
 export type ConnectionState = "connecting" | "open" | "reconnecting" | "offline";
