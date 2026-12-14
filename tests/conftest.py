@@ -12,6 +12,8 @@ import pytest
 def _trace_dir(tmp_path, monkeypatch):
     """Traces from tests go to a temp dir, never to state/traces."""
     monkeypatch.setenv("KLAUS_TRACE_DIR", str(tmp_path / "traces"))
+    # Memory uses the offline hash embedder in tests, even when a key is set.
+    monkeypatch.setenv("KLAUS_MEMORY_EMBEDDER", "hash")
 
 
 def _free_port() -> int:

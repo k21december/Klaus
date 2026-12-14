@@ -34,6 +34,7 @@ from typing import Any
 from klaus.core import injection, tracing
 from klaus.core.approvals import Approver, deny_all
 from klaus.core.config import config
+from klaus.core.context import current_run_id
 from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
 from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, approval_reason, policy_for
@@ -188,7 +189,11 @@ class KlausAgent:
                 if on_event is not None:
                     on_event(event)
 
-            answer = self._handle_goal(goal, traced, tool_policy, budget, approver)
+            token = current_run_id.set(run_id or uuid.uuid4().hex)
+            try:
+                answer = self._handle_goal(goal, traced, tool_policy, budget, approver)
+            finally:
+                current_run_id.reset(token)
             span.set_attribute("klaus.answer", answer[:2000])
             return answer
 

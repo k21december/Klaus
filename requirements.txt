@@ -63,3 +63,4 @@ opentelemetry-exporter-otlp-common==0.67b1
 opentelemetry-proto==1.46.1
 googleapis-common-protos==1.76.0
 protobuf==7.37.0
+numpy==2.5.5

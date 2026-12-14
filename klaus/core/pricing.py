@@ -15,6 +15,8 @@ PRICES_PER_M: dict[str, tuple[float, float, float]] = {
     "gpt-4o-mini": (0.15, 0.075, 0.60),
     "gpt-4o": (2.50, 1.25, 10.00),
     "gpt-4.1-mini": (0.40, 0.10, 1.60),
+    # Embeddings bill input only (memory, phase 5).
+    "text-embedding-3-small": (0.02, 0.02, 0.0),
 }
 
 
