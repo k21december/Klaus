@@ -168,3 +168,19 @@ def test_api_costs_match_span_costs(monkeypatch, tmp_path) -> None:
         assert client.get("/api/runs").json()["runs"] == []
         assert client.get(f"/api/runs/{ids[0]}/trace").status_code == 404
     reset_limits()
+
+
+def test_klaus_trace_replays_a_run(monkeypatch, tmp_path, capsys) -> None:
+    from klaus.cli import main
+    from klaus.core.agent import KlausAgent
+    from klaus.core.planner import DemoPlanner
+    from klaus.core.policy import policy_for
+
+    monkeypatch.setenv("KLAUS_TRACE_DIR", str(tmp_path))
+    KlausAgent(planner=DemoPlanner()).handle_goal(
+        "What is 17 * 23?", tool_policy=policy_for(True), run_id="demo-run-1")
+    assert main(["trace", "demo-run-1", "--dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "run demo-run-1" in out and "plan round" in out and "tool utility." in out
+    assert "391" in out and "final (" in out
+    assert main(["trace", "no-such-run", "--dir", str(tmp_path)]) == 1
