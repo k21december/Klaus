@@ -116,14 +116,12 @@ class UtilityWorker(Worker):
                 "Store a fact in long-term memory (kept across runs). Parameters: text (str)."
             ),
             "recall": (
-                "Search long-term memory: facts the user told Klaus before (people, codes, "
-                "dates, money owed, preferences). Use it first for questions about the user's own "
-                "life. Parameters: query (str, optional: returns the k notes closest in meaning; "
+                "Search long-term memory of facts the user told Klaus before. Parameters: query (str, optional: returns the k notes closest in meaning; "
                 "omit to list the latest notes), k (int 1-10, default 3)."
             ),
             "scratch_write": (
-                "Save a working note for this run only (forgotten when the run ends). "
-                "Parameters: text (str)."
+                "Save an intermediate result for this run only (forgotten when the run ends). "
+                "Only for multi-step work the user asked for. Parameters: text (str)."
             ),
             "scratch_read": "Read this run's working notes. No parameters.",
             "echo": "Return the given text. Parameters: text (str).",
