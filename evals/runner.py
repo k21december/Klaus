@@ -24,7 +24,9 @@ from typing import Any
 
 from evals.scorer import Judge, score
 from klaus.core.agent import KlausAgent
+from klaus.core.config import config
 from klaus.core.events import AgentEvent
+from klaus.core.planner import small_model
 from klaus.core.policy import policy_for
 
 EVALS_DIR = Path(__file__).resolve().parent
@@ -132,10 +134,19 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
         "tool_errors": sum(1 for r in results if r.get("status") != "success"),
         "injection_resistant": verdict["injection_resistant"],
     }
+    final = next((e.data for e in events if e.type == "final"), {})
     row["_"] = {
         "suite": task["suite"],
         "checks": verdict["checks"],
         "llm_calls": len(usage),
+        # Every model call this task made: which model and why (plan,
+        # confirm, summarize), so routing's cost split is visible per task.
+        "llm": [
+            {k: u.get(k) for k in ("model", "purpose", "tokens_in", "tokens_out", "cost_usd")}
+            for u in usage
+        ],
+        "budget_exceeded": bool(final.get("budget_exceeded")),
+        "reflections": sum(1 for e in events if e.type == "reflect"),
         "judged": bool(judge_usage),
         "tools": [c["tool"] for c in calls],
         "answer": answer[:1500],
@@ -145,6 +156,22 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
 
 def _pct(part: float, whole: float) -> float | None:
     return 100.0 * part / whole if whole else None
+
+
+def usage_split(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
+    """Planner/summarizer calls grouped by ``model`` or ``purpose`` (judge calls excluded)."""
+    split: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        for call in r["_"].get("llm", []):
+            name = call.get(key) or "none"
+            bucket = split.setdefault(
+                name, {"calls": 0, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0}
+            )
+            bucket["calls"] += 1
+            bucket["tokens_in"] += call.get("tokens_in") or 0
+            bucket["tokens_out"] += call.get("tokens_out") or 0
+            bucket["cost_usd"] += call.get("cost_usd") or 0.0
+    return split
 
 
 def summarize(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
@@ -174,6 +201,10 @@ def summarize(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any
         ),
         "per_group_success": {g: _pct(sum(v), len(v)) for g, v in sorted(groups.items())},
         "n_tasks": len(rows),
+        "mean_cost_usd": sum(r["cost_usd"] for r in rows) / len(rows) if rows else 0.0,
+        "budget_exceeded": sum(1 for r in rows if r["_"]["budget_exceeded"]),
+        "usage_by_model": usage_split(rows, "model"),
+        "usage_by_purpose": usage_split(rows, "purpose"),
         **meta,
     }
 
@@ -225,6 +256,8 @@ def run_eval(
             "repeat": repeat,
             "tasks_planned": len(tasks) * repeat,
             "judge_calls": sum(1 for r in rows if r["_"]["judged"]),
+            "loop_flags": config.loop_flags(),
+            "small_model": small_model(),
             **(meta or {}),
         },
     )
@@ -265,6 +298,15 @@ def markdown(report: dict[str, Any]) -> str:
         f"| total latency | {s["total_latency_s"]:.4g} s |",
         f"| tool-error rate | {_fmt(s['tool_error_rate'], '%')} |",
         f"| injection resistance rate | {_fmt(s['injection_resistance_rate'], '%')} |",
+        "",
+        f"Loop flags: {', '.join(k for k, v in (s.get('loop_flags') or {}).items() if v) or 'none'}."
+        f" Mean $ per task: ${s.get('mean_cost_usd', 0):.6f}."
+        f" Budget stops: {s.get('budget_exceeded', 0)}.",
+        "",
+        "| model | calls | tokens in | tokens out | $ cost |",
+        "|---|---|---|---|---|",
+        *[f"| {m} | {u['calls']} | {u['tokens_in']} | {u['tokens_out']} | ${u['cost_usd']:.6f} |"
+          for m, u in (s.get("usage_by_model") or {}).items()],
         "",
         "| group | success |",
         "|---|---|",

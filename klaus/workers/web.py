@@ -263,6 +263,8 @@ class WebWorker(Worker):
     and reuse this worker's context rather than launching their own.
     """
 
+    parallel_safe = False  # sync Playwright: one thread only
+
     @property
     def name(self) -> str:
         """Return the worker name."""

@@ -65,6 +65,7 @@ export type PlannedStep = {
   action: string;
   reason: string;
   args: Record<string, string>;
+  depends_on?: number[];
 };
 
 export type ServerMessage =
@@ -72,6 +73,7 @@ export type ServerMessage =
   | { type: "task"; task_id: string; goal: string }
   | { type: "planner"; name: string; model?: string; detail?: string }
   | { type: "plan"; round: number; steps: PlannedStep[] }
+  | { type: "reflect"; step: "reflect"; round: number; observed: string; next: string; source: "model" | "loop" }
   | ({ type: "tool_call"; n: number } & PlannedStep)
   | {
       type: "tool_result";

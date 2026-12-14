@@ -20,12 +20,19 @@ Server -> client, one JSON object per message, ``type`` first:
 ``ready``        ``{planner}``. Sent once after the session cookie checks out.
 ``task``         ``{task_id, goal}``. A task row was created for this goal.
 ``planner``      ``{name, model, detail}``. Which planner is handling it.
-``plan``         ``{round, steps: [{worker, action, reason, args}]}``.
+``plan``         ``{round, steps: [{worker, action, reason, args, depends_on?}]}``.
+                 ``depends_on`` (structured planner) lists indexes of steps in
+                 this plan that must finish first.
+``reflect``      ``{step: "reflect", round, observed, next, source}``. With
+                 ``KLAUS_LOOP_STRUCTURED``: what the last round showed and
+                 what the loop does next. ``source`` is ``model`` or ``loop``.
 ``tool_call``    ``{n, worker, action, reason, args}``. A worker action starts.
 ``tool_result``  ``{n, worker, action, status, result?, error?, duration_ms}``.
                  ``status`` is ``success``, ``error``, or ``unavailable``.
 ``final``        ``{task_id, status: "success", result, successes, total,
-                 latency_ms}``. Terminal: the goal finished.
+                 latency_ms}``. Terminal: the goal finished. The agent's own
+                 trace copy also has ``budget_exceeded`` and, when true,
+                 ``budget: {kind, used, limit, left}``.
 ``error``        ``{message, task_id?}``. Terminal: the goal was rejected
                  (not signed in, bad JSON, empty or too long, rate limit) or
                  it ran and failed. ``task_id`` is set when a row exists.

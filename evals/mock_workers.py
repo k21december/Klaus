@@ -13,7 +13,8 @@ Fixture format (``task["fixtures"]``)::
 
 A response is a string (the output) or an object with one of:
 ``output`` (str), ``error`` (str, raised as RuntimeError: the agent records a
-tool error and replans), ``timeout`` (seconds, raised as TimeoutError at once,
+tool error and replans; with ``"retryable": true`` it is a RetryableError,
+which the retry flag retries with backoff), ``timeout`` (seconds, raised as TimeoutError at once,
 no real sleep: the agent's retry path runs), ``unavailable`` (raised as
 NotImplementedError). An optional ``when`` object ({arg: substring}) limits a
 response to calls whose args contain those substrings. Responses are used in
@@ -27,11 +28,12 @@ RuntimeError("no scripted output"), which shows up as a tool error.
 
 from __future__ import annotations
 
+import threading
 from functools import lru_cache
 from typing import Any
 
 from klaus.core.registry import WorkerRegistry
-from klaus.workers.base import Worker
+from klaus.workers.base import RetryableError, Worker
 
 FIXED_NOW = "Sunday, December 13, 2026 at 09:00 AM UTC"
 
@@ -78,6 +80,8 @@ class MockWorker(Worker):
         # Copy so popping responses never edits the task dict.
         self._script = {key: list(value) for key, value in fixtures.items()}
         self._notes: list[str] = []
+        # Parallel steps may call one mock at once; the script pop must not race.
+        self._lock = threading.Lock()
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
     @property
@@ -92,6 +96,10 @@ class MockWorker(Worker):
 
     def run(self, action: str, **kwargs: Any) -> str:
         self._assert_action(action)
+        with self._lock:
+            return self._run(action, kwargs)
+
+    def _run(self, action: str, kwargs: dict[str, Any]) -> str:
         self.calls.append((action, kwargs))
         key = f"{self._name}.{action}"
         script = self._script.get(key)
@@ -130,7 +138,8 @@ def _respond(key: str, response: Any) -> str:
     if isinstance(response, str):
         return response
     if "error" in response:
-        raise RuntimeError(str(response["error"]))
+        error = RetryableError if response.get("retryable") else RuntimeError
+        raise error(str(response["error"]))
     if "timeout" in response:
         raise TimeoutError(f"{key} timed out after {response['timeout']}s")
     if "unavailable" in response:

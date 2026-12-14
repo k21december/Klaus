@@ -16,6 +16,14 @@ from typing import Any
 from klaus.core.schema import ANY_ARGS
 
 
+class RetryableError(RuntimeError):
+    """Raise from ``run()`` for a failure that may pass on a second try
+    (HTTP 503, rate limit). The agent retries it with backoff when
+    ``KLAUS_LOOP_RETRY`` is on; a plain RuntimeError is never retried."""
+
+    retryable = True
+
+
 class Worker(ABC):
     """Abstract base for all Klaus workers.
 
@@ -78,6 +86,10 @@ class Worker(ABC):
     version: str = "1"
     #: Where run() executes: ``in-process``, ``remote`` (HTTP) or ``mcp``.
     kind: str = "in-process"
+    #: False when run() must stay on one thread (sync Playwright objects
+    #: belong to the thread that made them). With KLAUS_LOOP_PARALLEL on,
+    #: such steps run on the agent's own thread instead of the pool.
+    parallel_safe: bool = True
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """Return ``{action_name: JSON Schema for its keyword arguments}``.

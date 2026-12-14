@@ -507,6 +507,8 @@ class UberEatsWorker(Worker):
     because their UI changes frequently.
     """
 
+    parallel_safe = False  # sync Playwright: one thread only
+
     @property
     def name(self) -> str:
         """Return the worker name."""

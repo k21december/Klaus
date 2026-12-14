@@ -544,6 +544,8 @@ class JobsWorker(Worker):
     All Handshake selectors are marked with ``# VERIFY:`` comments.
     """
 
+    parallel_safe = False  # sync Playwright: one thread only
+
     @property
     def name(self) -> str:
         """Return the worker name."""

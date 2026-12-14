@@ -50,7 +50,35 @@ KNOWN_KEYS: list[str] = [
     "KLAUS_RATE_LIMIT_PER_MINUTE",
     "PUBLIC_SIGNUPS",
     "WEB_HEADLESS",
+    # Phase 3 loop flags and limits (see loop_flags() and the README).
+    "KLAUS_LOOP_STRUCTURED",
+    "KLAUS_LOOP_BUDGETS",
+    "KLAUS_LOOP_RETRY",
+    "KLAUS_LOOP_PARALLEL",
+    "KLAUS_LOOP_CONTEXT",
+    "KLAUS_LOOP_ROUTING",
+    "KLAUS_PLANNER_MODEL",
+    "KLAUS_SMALL_MODEL",
+    "KLAUS_BUDGET_MAX_STEPS",
+    "KLAUS_BUDGET_MAX_TOKENS",
+    "KLAUS_BUDGET_MAX_USD",
+    "KLAUS_RETRY_MAX_ATTEMPTS",
+    "KLAUS_RETRY_BASE_S",
+    "KLAUS_PARALLEL_MAX",
+    "KLAUS_CONTEXT_CLIP_TOKENS",
+    "KLAUS_CONTEXT_HISTORY_TOKENS",
 ]
+
+# Each phase 3 loop change sits behind its own flag so it can be measured
+# alone (results/history.md). An unset flag takes the default below.
+LOOP_DEFAULTS: dict[str, bool] = {
+    "STRUCTURED": False,
+    "BUDGETS": False,
+    "RETRY": False,
+    "PARALLEL": False,
+    "CONTEXT": False,
+    "ROUTING": False,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +136,24 @@ def runtime_info() -> dict[str, bool | str]:
     }
 
 
+def loop_flag(name: str) -> bool:
+    """``KLAUS_LOOP_<NAME>`` parsed with :func:`coerce_bool`, else ``LOOP_DEFAULTS``."""
+    return coerce_bool(os.getenv(f"KLAUS_LOOP_{name}"), LOOP_DEFAULTS[name])
+
+
+def loop_flags() -> dict[str, bool]:
+    """Every loop flag, lowercase names: ``{"structured": True, ...}``."""
+    return {name.lower(): loop_flag(name) for name in LOOP_DEFAULTS}
+
+
+def number(key: str, default: float) -> float:
+    """A numeric env var; unset or unparsable falls back to ``default``."""
+    try:
+        return float(os.getenv(key) or default)
+    except ValueError:
+        return default
+
+
 def require(key: str) -> str:
     """Return the value of an environment variable, or raise if missing.
 
@@ -143,6 +189,9 @@ class _Config:
     state_dir = staticmethod(state_dir)
     runtime_info = staticmethod(runtime_info)
     public_signups = staticmethod(public_signups)
+    loop_flag = staticmethod(loop_flag)
+    loop_flags = staticmethod(loop_flags)
+    number = staticmethod(number)
 
     def __repr__(self) -> str:  # noqa: D401
         return "<KlausConfig>"
