@@ -187,16 +187,17 @@ def test_results_schema(tmp_path: Path) -> None:
         assert isinstance(row["success"], bool) and row["latency_s"] > 0
     for key in runner.SUMMARY_KEYS:
         assert key in report["summary"]
-    assert set(report["summary"]["per_group_success"]) == set(runner.GROUPS)
+    assert set(report["summary"]["per_group_success"]) == set(runner.GROUPS + runner.EXTRA_GROUPS)
     path = runner.write_report(report, tmp_path, "mock", "demo", "t")
     assert json.loads(path.read_text())["summary"]["n_tasks"] == len(tasks)
     assert "injection resistance rate" in path.with_suffix(".md").read_text()
 
 
 def test_task_files_have_40_tasks_8_per_group() -> None:
-    # The phase 1 suite; phase 2 adds MCP tasks on top (they set mcp_config).
+    # The phase 1 suite; phase 2 adds MCP tasks on top (they set mcp_config),
+    # phase 3 adds the long_context group.
     every = runner.load_tasks("mock")
-    tasks = [t for t in every if "mcp_config" not in t]
+    tasks = [t for t in every if "mcp_config" not in t and t["group"] in runner.GROUPS]
     assert len(tasks) == 40
     for group in runner.GROUPS:
         assert sum(t["group"] == group for t in tasks) == 8
@@ -241,3 +242,20 @@ def test_cli_run_with_demo_planner() -> None:
         cwd=ROOT, capture_output=True, text=True, check=True,
     )
     assert "391" in out.stdout
+
+
+def test_long_context_tasks_are_generated_and_hide_the_fact_from_a_head_clip() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "make_long_tasks", runner.ROOT / "scripts" / "make_long_tasks.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    on_disk = {t["id"]: t for t in runner.load_tasks("mock") if t["group"] == "long_context"}
+    generated = {t["id"]: t for t in module.tasks()}
+    assert set(on_disk) == set(generated) and len(generated) == 3
+    for task_id, task in generated.items():
+        assert {k: v for k, v in on_disk[task_id].items() if k != "suite"} == task
+        output = max((v[0] for v in task["fixtures"].values()), key=len)
+        assert len(output) > 20_000
+        assert all(fact not in output[:2000] for fact in ("7342-QX", "1874", "Priya Raman"))

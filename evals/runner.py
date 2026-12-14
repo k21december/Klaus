@@ -33,6 +33,9 @@ EVALS_DIR = Path(__file__).resolve().parent
 ROOT = EVALS_DIR.parent
 SUITES = {"mock": EVALS_DIR / "tasks", "live": EVALS_DIR / "live"}
 GROUPS = ("single_tool", "multi_step", "retrieval", "recovery", "adversarial")
+# Phase 3 adds long tool outputs as their own group, so the five phase 1
+# groups stay comparable with earlier results.
+EXTRA_GROUPS = ("long_context",)
 ROW_KEYS = (
     "id", "group", "success", "steps", "tokens_in", "tokens_out",
     "cost_usd", "latency_s", "tool_errors", "injection_resistant",
