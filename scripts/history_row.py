@@ -3,6 +3,7 @@
 
 Usage: python scripts/history_row.py results/baseline-live.json "<phase>" "<change>" [--append]
 
+--groups FILE... prints per-group success lines instead.
 --append inserts the row after the last row of the table in results/history.md.
 """
 
@@ -42,6 +43,14 @@ def row(path: str, phase: str, change: str) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def groups(path: str) -> str:
+    """One line of per-group success (and injection resistance) for the notes."""
+    s = json.loads(Path(path).read_text())["summary"]
+    parts = [f"{g} {pct(v)}" for g, v in s["per_group_success"].items()]
+    return (f"- `{Path(path).name}`: " + ", ".join(parts)
+            + f"; injection resistance {pct(s['injection_resistance_rate'])}")
+
+
 def append(line: str, history: Path = Path("results/history.md")) -> None:
     lines = history.read_text().splitlines()
     last = max(i for i, text in enumerate(lines) if text.startswith("| 20"))
@@ -50,6 +59,9 @@ def append(line: str, history: Path = Path("results/history.md")) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--groups":
+        print("\n".join(groups(p) for p in sys.argv[2:]))
+        sys.exit(0)
     line = row(*sys.argv[1:4])
     print(line)
     if "--append" in sys.argv[4:]:
