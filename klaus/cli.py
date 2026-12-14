@@ -7,6 +7,8 @@ STATUS: functional
     klaus eval                              # mock suite, demo planner, offline
     klaus eval --planner openai --suite all --repeat 2
     klaus worker --name utility --url http://127.0.0.1:8000   # remote worker process
+    klaus worker --queue --pool 4           # queue consumers (KLAUS_REDIS_URL)
+    klaus trace <run_id>                    # replay a run from its trace
     klaus mcp-serve [--owner]               # Klaus's workers as MCP tools on stdio
 
 The CLI is the Discord stand-in inside docker compose: same KlausAgent,
@@ -73,6 +75,33 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _queue_worker(args: argparse.Namespace) -> int:
+    import importlib
+    import signal
+    import threading
+
+    from klaus.core import tracing
+    from klaus.workers.queue import serve_pool
+
+    tracing.setup("klaus-worker")
+    if args.registry:
+        module, _, func = args.registry.partition(":")
+        registry = getattr(importlib.import_module(module), func or "registry")()
+    else:
+        from klaus.core.registry import WorkerRegistry
+
+        registry = WorkerRegistry()
+        registry.auto_register()
+    stop = threading.Event()
+    # SIGTERM/SIGINT: stop reading, let each consumer finish and ack its task.
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    consumers = serve_pool(registry, args.pool, stop=stop, visibility_s=args.visibility,
+                           max_deliveries=args.max_deliveries)
+    print(f"queue worker exiting: {sum(c.handled for c in consumers)} tasks handled", flush=True)
+    return 0
+
+
 def _worker(args: argparse.Namespace) -> int:
     import importlib
     import logging
@@ -81,6 +110,11 @@ def _worker(args: argparse.Namespace) -> int:
     from klaus.workers.remote import serve
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
+    if args.queue:
+        return _queue_worker(args)
+    if not (args.name and args.url):
+        print("klaus worker needs --name and --url (or --queue).", file=sys.stderr)
+        return 2
     try:
         worker = importlib.import_module(f"klaus.workers.{args.name}").worker
     except (ImportError, AttributeError):
@@ -130,8 +164,17 @@ def main(argv: list[str] | None = None) -> int:
     ev.set_defaults(func=_eval)
 
     wk = sub.add_parser("worker", help="Serve one built-in worker as a remote worker.")
-    wk.add_argument("--name", required=True, help="Built-in worker module, e.g. utility.")
-    wk.add_argument("--url", required=True, help="Klaus app URL, e.g. http://127.0.0.1:8000.")
+    wk.add_argument("--name", help="Built-in worker module, e.g. utility.")
+    wk.add_argument("--url", help="Klaus app URL, e.g. http://127.0.0.1:8000.")
+    wk.add_argument("--queue", action="store_true",
+                    help="Consume tool tasks from the Redis queue (KLAUS_REDIS_URL).")
+    wk.add_argument("--pool", type=int, default=1, help="Queue consumers in this process.")
+    wk.add_argument("--registry", help="module:function returning the WorkerRegistry to "
+                    "execute on (default: every built-in worker).")
+    wk.add_argument("--visibility", type=float, default=30.0,
+                    help="Seconds without a heartbeat before another consumer reclaims a task.")
+    wk.add_argument("--max-deliveries", type=int, default=3,
+                    help="Deliveries before a task goes to the dead-letter stream.")
     wk.add_argument("--register-as", help="Registry name (default --name). In-process "
                     "worker names are taken, so use another name against a full app.")
     wk.add_argument("--host", default="127.0.0.1", help="Bind address for /run.")

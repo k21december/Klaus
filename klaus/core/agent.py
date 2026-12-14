@@ -113,6 +113,11 @@ class KlausAgent:
         if registry is None:
             registry = WorkerRegistry()
             registry.auto_register()
+            if (config.get("KLAUS_RUNTIME") or "inprocess").strip().lower() == "queue":
+                # Same tools, but run() goes over Redis to `klaus worker --queue`.
+                from klaus.workers.queue import queue_registry
+
+                registry = queue_registry(registry)
         self._registry = registry
         # Injected so retry tests run without real waits.
         self._sleep = sleep

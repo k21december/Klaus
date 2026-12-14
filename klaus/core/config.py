@@ -67,6 +67,13 @@ KNOWN_KEYS: list[str] = [
     "KLAUS_PARALLEL_MAX",
     "KLAUS_CONTEXT_CLIP_TOKENS",
     "KLAUS_CONTEXT_HISTORY_TOKENS",
+    # Phase 4/5: queue runtime and tracing.
+    "KLAUS_RUNTIME",
+    "KLAUS_REDIS_URL",
+    "KLAUS_QUEUE_TIMEOUT_S",
+    "KLAUS_TRACE_DIR",
+    "KLAUS_TRACING",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
 ]
 
 # Each phase 3 loop change sits behind its own flag so it can be measured
