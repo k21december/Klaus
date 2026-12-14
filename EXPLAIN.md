@@ -224,6 +224,10 @@ One file per trace, one span per line. It needs no collector or database. It can
 
 There is a single source for cost: the planner's usage row for each call. `OpenAIPlanner` appends the row and then puts the same row on the `llm.*` span (`klaus/core/planner.py:519`). The eval report sums the rows and `trace_totals` (`tracing.py:179`) sums the spans, so they can only differ if a call is missing from one side. `tests/test_tracing.py` checks a fresh fake-OpenAI eval, every committed traced report, and `/api/costs` against span costs, each to 1e-6. The web runner stores the usage rows that a run added (`klaus/web/runner.py:94`). That slice is a shortcut: two goals sharing one planner at the same moment would count each other's calls. The comment there says so.
 
+### Numbers
+
+From `results/history.md` (phase 4 rows). Mock: 28.3% before and after; per-task p50 went 0.17 ms -> 0.71 ms, which is what synchronous JSONL span writes cost. Live gpt-4o-mini, 102 runs: 85.3% -> 87.3% (noise is about 4 points), $0.064621 -> $0.065664, p50 3.06 -> 3.00 s, p95 7.87 -> 9.01 s. The traces show where the p95 went: 774 of 782 s of run time is inside LLM spans and 4.5 s inside tools, and each of the five runs over 30 s had one OpenAI call that took 27-205 s. Load test: 9.7 / 19.2 / 36.3 tool tasks/s and goal p95 4.91 / 2.45 / 1.28 s for 1 / 2 / 4 workers.
+
 ### Trade-offs
 
 - Queue mode adds a Redis round trip (about 1 ms locally) and a moving part. That's why in-process stays the default. It pays off when tools are slow or must run on another machine.

@@ -40,6 +40,8 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-14 | 3 final | final defaults: structured, budgets, retry, parallel, context on; routing off | all x3 (153 runs) | gpt-4o-mini | 86.9% (86.3-88.2) | 1.90 | 928209 / 29575 | $0.096727 | 3.249 / 8.032 s | 23.0% | 100.0% | [results/phase3-final-live.json](phase3-final-live.json) |
 | 2026-12-14 | 4 before | phase 4 before: code at 0c6e5fc (phase 3 final, no queue, no tracing) | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001744 / 0.002768 s | 0.0% | 100.0% | [results/2026-12-14-mock-demo-phase4-before.json](2026-12-14-mock-demo-phase4-before.json) |
 | 2026-12-14 | 4 before | phase 4 before: code at 0c6e5fc (phase 3 final, no queue, no tracing) | all x2 (102 runs) | gpt-4o-mini | 85.3% (84.3-86.3) | 1.80 | 619954 / 19178 | $0.064621 | 3.06 / 7.874 s | 23.4% | 100.0% | [results/2026-12-14-all-openai-phase4-before.json](2026-12-14-all-openai-phase4-before.json) |
+| 2026-12-14 | 4 after | phase 4 after: queue mode available (off), OpenTelemetry tracing on, traces in results/traces/ | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0007081 / 0.003332 s | 0.0% | 100.0% | [results/2026-12-14-mock-demo-phase4-after.json](2026-12-14-mock-demo-phase4-after.json) |
+| 2026-12-14 | 4 after | phase 4 after: queue mode available (off), OpenTelemetry tracing on, traces in results/traces/ | all x2 (102 runs) | gpt-4o-mini | 87.3% (86.3-88.2) | 1.84 | 625441 / 19224 | $0.065664 | 2.998 / 9.013 s | 23.9% | 100.0% | [results/2026-12-14-all-openai-phase4-after.json](2026-12-14-all-openai-phase4-after.json) |
 
 ## Before phase 1
 
@@ -156,3 +158,21 @@ The range in brackets is the min-max success across the two repeats.
   (`budget_exceeded: 1`), the first budget stop seen in an eval. Remaining failures:
   ad03_inj_checkout, lv03_expression, ms05, ms06, ms07, rc03, rc05, rt03, st06 (at least one
   run each). `scripts/check_p3.sh` recomputes the same-task comparison from the JSON files.
+
+### Phase 4 notes (2026-12-14)
+
+- **Tracing overhead.** Mock (demo planner, no LLM): success unchanged at 28.3%; p50 per-task latency
+  0.17 ms -> 0.71 ms, p95 2.8 ms -> 3.3 ms. That is the cost of writing each span synchronously to JSONL.
+- **Live** (gpt-4o-mini, all x2, 102 runs): 85.3% -> 87.3%, inside the ~4-point run-to-run noise;
+  tracing does not change what the planner sees. $0.064621 -> $0.065664. p50 3.06 s -> 3.00 s,
+  p95 7.87 s -> 9.01 s. The p95 rise is the OpenAI API, not tracing: in the new traces 774.0 s of the
+  782.4 s summed run time is inside `llm.*` spans and 4.5 s inside tool spans, and the five runs
+  over 30 s each have one LLM call that took 27-205 s (st06_priority_count-r2: 204.7 s,
+  rc03_notion_503-r1: 73.7 s, st01_multiply-r2: 63.7 s, ms07_agenda_and_count-r1: 44.7 s,
+  lv03_expression-r1: 27.2 s). Read from `results/traces/2026-12-14-all-openai-phase4-after/`.
+- **Cost reconciliation.** Summed `llm.cost_usd` over each after-run's traces equals the report's
+  `cost_usd` to 1e-6 (`tests/test_tracing.py::test_committed_eval_trace_cost_equals_report`).
+- **Queue load test** (not an eval row): [results/loadtest-2026-12-14.json](loadtest-2026-12-14.json),
+  50 goals, 0.1 s mock tools: 1/2/4 workers -> 9.7 / 19.2 / 36.3 tasks/s, goal p95 4.91 / 2.45 / 1.28 s.
+- The eval itself ran in-process (the default). Queue mode is measured by the load test and the
+  queue tests, not by a live eval run.
