@@ -1,4 +1,4 @@
-import type { ConnectionState, Health, ServerMessage, TaskSummary, WorkersResponse } from "./types";
+import type { ConnectionState, Health, RunTrace, ServerMessage, TaskSummary, WorkersResponse } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
@@ -82,6 +82,18 @@ export async function fetchTasks(): Promise<TaskSummary[]> {
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as { tasks: TaskSummary[] };
   return body.tasks;
+}
+
+export async function fetchRuns(): Promise<TaskSummary[]> {
+  const response = await fetch(url("/api/runs"), creds);
+  if (!response.ok) throw new Error(await readError(response));
+  return ((await response.json()) as { runs: TaskSummary[] }).runs;
+}
+
+export async function fetchRunTrace(id: string): Promise<RunTrace> {
+  const response = await fetch(url(`/api/runs/${encodeURIComponent(id)}/trace`), creds);
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as RunTrace;
 }
 
 export const MAX_RECONNECTS = 5;

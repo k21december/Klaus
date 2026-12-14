@@ -12,6 +12,7 @@ import {
   type ConsoleSocket,
 } from "./api";
 import { applyEvent } from "./events";
+import { RunList, RunViewer } from "./RunViewer";
 import type {
   ConnectionState,
   Health,
@@ -67,7 +68,8 @@ export function App() {
   const [draft, setDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [banner, setBanner] = useState("");
-  const [panel, setPanel] = useState<"workers" | "history">("workers");
+  const [panel, setPanel] = useState<"workers" | "history" | "runs">("workers");
+  const [openRun, setOpenRun] = useState<string | null>(null);
   const [connection, setConnection] = useState<{ state: ConnectionState; attempt: number }>({
     state: "connecting",
     attempt: 0,
@@ -242,16 +244,29 @@ export function App() {
             >
               History
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={panel === "runs"}
+              className={panel === "runs" ? "tab active" : "tab"}
+              onClick={() => setPanel("runs")}
+            >
+              Runs
+            </button>
           </div>
           {panel === "workers" ? (
             <WorkerList workers={workers} integrations={integrations} />
-          ) : (
+          ) : panel === "history" ? (
             <HistoryList tasks={tasks} onPick={setDraft} />
+          ) : (
+            <RunList refreshKey={tasks} selected={openRun} onPick={setOpenRun} />
           )}
         </aside>
 
         <main className="stage">
           {banner ? <p className="banner">{banner}</p> : null}
+          {openRun ? <RunViewer id={openRun} onClose={() => setOpenRun(null)} /> : null}
+          <div className="console" hidden={openRun !== null}>
           <Transcript turns={turns} onExample={send} disabled={running || !connected} />
           <form
             className="composer"
@@ -291,6 +306,7 @@ export function App() {
           <p className="hint" id="composer-hint">
             Enter to send · Shift+Enter for a new line · {draft.length}/{MAX_GOAL_CHARS}
           </p>
+          </div>
         </main>
       </div>
     </div>

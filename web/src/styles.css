@@ -450,6 +450,42 @@ textarea:focus, .login input:focus { border-color: rgba(214, 242, 92, 0.7); }
   50% { opacity: 0.35; }
 }
 
+/* Run viewer (src/RunViewer.tsx): replays one run from its trace. */
+.console { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.console[hidden] { display: none; }
+.viewer { flex: 1; overflow: auto; min-height: 0; min-width: 0; padding: 8px 0 24px; }
+.viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.viewer-id { color: var(--faint); font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
+.viewer-goal { margin: 14px 0 4px; font-size: 20px; overflow-wrap: anywhere; }
+.viewer-totals { margin: 0 0 14px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.replay { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.replay-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.replay-step.tool { border-left: 3px solid var(--accent); }
+.replay-step.final { border-left: 3px solid var(--ok, var(--accent)); }
+.replay-n { color: var(--faint); font-family: var(--mono); font-size: 12px; }
+.replay-body { min-width: 0; overflow-wrap: anywhere; }
+.replay-body p { margin: 0 0 4px; }
+.replay-title { font-weight: 600; font-size: 13px; }
+.replay-body pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #0c0c0e;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.history.runs button[aria-current="true"] { background: rgba(214, 242, 92, 0.08); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;

@@ -36,6 +36,39 @@ export type TaskSummary = {
   created_at: string;
   finished_at: string | null;
   latency_ms: number | null;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd?: number;
+  trace_id?: string | null;
+};
+
+/** One step of a run replayed from its trace (klaus/core/tracing.py replay()). */
+export type ReplayStep =
+  | { kind: "plan"; t: number; round: number; steps: { worker: string; action: string }[] }
+  | { kind: "reflect"; t: number; observed: string; next: string }
+  | {
+      kind: "llm"; t: number; purpose: string; model: string; tokens_in: number;
+      tokens_out: number; cost_usd: number; duration_ms: number; error: string;
+    }
+  | {
+      kind: "tool"; t: number; worker: string; action: string; args: Record<string, unknown>;
+      status: string; result: string; error: string; retries: number; duration_ms: number;
+      queue_wait_s: number | null;
+    }
+  | { kind: "final"; t: number; answer: string; successes: number; total: number; latency_ms: number }
+  | { kind: "error"; t: number; message: string };
+
+export type RunTrace = {
+  run: TaskSummary;
+  trace_id: string;
+  replay: {
+    goal: string;
+    steps: ReplayStep[];
+    totals: {
+      llm_calls: number; tokens_in: number; tokens_out: number; cost_usd: number;
+      tool_calls: number; duration_ms: number;
+    };
+  };
 };
 
 export type StepStatus = "pending" | "running" | "success" | "error" | "unavailable";
