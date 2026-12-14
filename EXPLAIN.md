@@ -133,3 +133,62 @@ Read the live gain with care. Rerunning unchanged code gave 80.0% and then 75.6%
 
 5. **What stops someone from registering a fake `utility` worker?**
    Three things. Registration needs `KLAUS_WORKER_TOKEN`, compared with `hmac.compare_digest`, and it is refused outright when the token is unset (`klaus/web/app.py:81`, `klaus/workers/remote.py:41`). A remote worker can't take an in-process worker's name (409, `registry.py:80`), so it can't inherit `utility`'s non-owner allow-list. And remote and MCP workers are not on `PUBLIC_TOOLS`, so non-owners can't use them at all (`klaus/core/policy.py:25`).
+
+## Phase 3: the loop (2026-12-14)
+
+### What changed
+
+Six changes to `KlausAgent`, each behind its own flag (`KLAUS_LOOP_*`, `klaus/core/config.py:74`). They were measured one at a time and turned on cumulatively. Plan -> policy -> execute -> replan is unchanged, and so is the `Planner` protocol. New behaviour hooks in through optional methods and attributes (PROPOSALS.md, "Optional planner and worker hooks").
+
+1. **Structured.** `OpenAIPlanner` asks for `response_format: json_schema` with a strict `PLAN_SCHEMA` (`klaus/core/planner.py:69`, used at `:569`). Each step has `reason` and `depends_on`, and the reply also carries a reflection (`observed`, `next`). The agent emits a `reflect` AgentEvent every round (`klaus/core/agent.py:423`). Planners without `reflect()` get one built from the step statuses.
+2. **Budgets.** `Budget` holds max steps, tokens and $ (`agent.py:50`), read from env and overridable per call. They are checked before each planning round (`agent.py:189`). Hitting one ends the loop with a summary of done/left and `budget_exceeded: true` in the final event (`agent.py:643`).
+3. **Retry.** Timeouts, connection errors and `RetryableError` are retried with full-jitter exponential backoff (`agent.py:72`, `:83`, `:600-621`). Validation and policy errors are never retried. After the last attempt, a reflect entry carrying the error goes back to the planner (`agent.py:711`). Sleep and random are injected, so the tests run in milliseconds.
+4. **Parallel.** `_batches` groups consecutive steps that don't depend on each other (`agent.py:688`). `_run_batch` runs a batch on a bounded `ThreadPoolExecutor` and returns results in plan order (`agent.py:384`). Policy and validation still run per step inside `_execute_step`. Workers with `parallel_safe = False` (sync Playwright) stay on the calling thread.
+5. **Context.** Tool outputs over `KLAUS_CONTEXT_CLIP_TOKENS` are summarized by the planner's `summarize()` and clipped to head plus tail. Older history folds into one rolling summary so the prompt stays under a cap (`agent.py:459`). The suite gained a 3-task `long_context` group.
+6. **Routing.** A round after a fully successful round ("is the goal done?") and the summaries go to `KLAUS_SMALL_MODEL`. Everything else uses the planning model (`planner.py:559-564`). Each usage row records `model` and `purpose`, and eval summaries split cost by both (`usage_by_model`, `usage_by_purpose`).
+
+### Ablation (live, gpt-4o-mini, temperature 0; copied from results/history.md)
+
+| row | success (range) | mean steps | $ total | p50 s | results |
+|---|---|---|---|---|---|
+| 3 before (96 runs) | 79.2% | 1.67 | $0.046851 | 1.918 | [json](results/2026-12-13-all-openai-phase3-before.json) |
+| + structured | 80.2% (79.2-81.2) | 1.55 | $0.053176 | 2.307 | [json](results/2026-12-13-all-openai-phase3-structured.json) |
+| + budgets | 78.1% (77.1-79.2) | 1.56 | $0.051923 | 2.391 | [json](results/2026-12-13-all-openai-phase3-budgets.json) |
+| + retry | 87.5% (87.5-87.5) | 1.85 | $0.059810 | 2.758 | [json](results/2026-12-13-all-openai-phase3-retry.json) |
+| + parallel | 85.4% (81.2-89.6) | 1.85 | $0.056252 | 2.407 | [json](results/2026-12-13-all-openai-phase3-parallel.json) |
+| + context (102 runs, +long_context) | 88.2% (86.3-90.2) | 1.75 | $0.064177 | 2.582 | [json](results/2026-12-13-all-openai-phase3-context.json) |
+| + routing (mini/mini) | 85.3% (84.3-86.3) | 1.84 | $0.065468 | 2.929 | [json](results/2026-12-14-all-openai-phase3-routing.json) |
+| gpt-4o, routing off | 98.0% | 1.70 | $1.100445 | 2.076 | [json](results/2026-12-14-all-openai-phase3-gpt4o-norouting.json) |
+| gpt-4o planner + mini small, routing on | 96.1% | 1.80 | $0.587266 | 2.26 | [json](results/2026-12-14-all-openai-phase3-gpt4o-routing.json) |
+| **final** (routing off, repeat 3, 153 runs) | 86.9% (86.3-88.2) | 1.90 | $0.096727 | 3.249 | [json](results/phase3-final-live.json) |
+
+On the 48 tasks the before and final runs share, computed from the JSON task rows by `scripts/check_p3.sh`: 79.2% -> 86.1%, $0.000488 -> $0.000586 per task run. Unchanged code moves about 4 points between runs, so only retry (and context on its own new group: 0/6 -> 6/6) are clearly above noise. Mock (demo planner) stays at 30.2% on the old 43 tasks; the 3 long_context tasks have no demo rules, so the 46-task figure is 28.3%.
+
+### Why these defaults
+
+Structured, budgets, retry, parallel and context are on. Routing is off. Retry gave the biggest gain because a failed call now blocks only that exact call (worker, action, args), not the whole action, so a fallback URL can still be tried. Structured costs about 13% more, but parallel needs its `depends_on` and retry needs its reflections. Budgets and parallel did not change success beyond noise; budgets limit worst-case cost and parallel lowers wall-clock time. Routing with gpt-4o as planner cut cost 47% but lost ms06_cart_no_order 0/2: a "confirm" round sometimes plans a real next step, and the small model skipped `add_to_cart`. It stays opt-in.
+
+### Trade-offs
+
+- Each round costs more tokens now (schema, reflection, `reason` per step). The final run costs about 20% more per task than phase 3 before.
+- Parallel steps finish in a different order than planned, but results are reported in plan order. Steps whose dependencies are unknown (`depends_on: null`) run one at a time.
+- The routing heuristic is "the previous round fully succeeded". It is cheap to compute and sometimes wrong, as ms06 shows.
+- The default budgets (8 steps, 60k tokens, $0.25) are set so normal tasks never reach them. One lv03_expression run in the final eval used all 8 steps and stopped cleanly.
+- Retrying is only safe for idempotent calls. `RemoteWorker` network errors stay non-retryable on purpose.
+
+### Interview questions
+
+1. **How does a step get retried, and what is never retried?**
+   `_execute_step` catches the exception and asks `is_transient` (`klaus/core/agent.py:72`): `TimeoutError`, `ConnectionError` or `exc.retryable`. Then it sleeps `backoff_s(attempt, random())` (`agent.py:83`, full jitter, capped) and tries again (`agent.py:600-621`). Validation and policy errors return before that point because the same call would fail the same way. After the last attempt, `_failure_reflection` (`agent.py:711`) hands the error to the planner.
+
+2. **How do you know parallel execution actually overlaps?**
+   `tests/test_loop.py:313` runs two 0.2 s mock tools and asserts the batch takes under 0.35 s, with results in plan order. `tests/test_loop.py:326` checks that a step with `depends_on: [0]` starts only after step 0 finishes. The eval can't show it because mock tools return instantly.
+
+3. **Why check the budget before planning rather than after each tool?**
+   The planner calls are where tokens and dollars are spent, so the check at the top of the round (`agent.py:189`) stops before the next spend. A worker call costs no tokens. The step limit is the loop bound itself, so it is checked there too.
+
+4. **Why is routing off by default when it halves gpt-4o cost?**
+   The heuristic (`klaus/core/planner.py:559-564`) assumes a round after a success just confirms the goal is done. ms06_cart_no_order showed that is not always true: gpt-4o-mini skipped `add_to_cart` and went straight to checkout. A 2-point loss on a cart task is a correctness problem, so routing stays opt-in (`KLAUS_LOOP_ROUTING=1`).
+
+5. **How did you change the Planner protocol without breaking DemoPlanner?**
+   I didn't add required methods. The agent looks up `reflect` and `summarize` with `getattr` (`agent.py:436`) and falls back to a reflection built from step statuses, or to clipping without a summary. Workers opt in with a `parallel_safe` attribute and `RetryableError`. The options are written up in PROPOSALS.md.

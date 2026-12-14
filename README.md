@@ -269,6 +269,23 @@ Measured (details and caveats in [results/history.md](results/history.md)): live
 
 Check: `bash scripts/check_p2.sh`.
 
+## The loop: structured steps, budgets, retries, parallel tools, context, routing (phase 3)
+
+Each change is behind a flag so it can be measured on its own. Set `KLAUS_LOOP_<NAME>=0/1` to override the default.
+
+| flag | default | what it does |
+|---|---|---|
+| `KLAUS_LOOP_STRUCTURED` | on | OpenAI structured outputs (strict JSON Schema) for plans; each step has `reason` and `depends_on`; a `reflect` event every round |
+| `KLAUS_LOOP_BUDGETS` | on | stop at `KLAUS_BUDGET_MAX_STEPS` (8), `KLAUS_BUDGET_MAX_TOKENS` (60000) or `KLAUS_BUDGET_MAX_USD` (0.25) with a done/left summary and `budget_exceeded` in the final event |
+| `KLAUS_LOOP_RETRY` | on | retry timeouts, connection errors and `RetryableError` with full-jitter backoff (`KLAUS_RETRY_*`); never validation or policy errors; the final failure goes back to the planner as a reflection |
+| `KLAUS_LOOP_PARALLEL` | on | independent steps in one plan run on a bounded thread pool (`KLAUS_PARALLEL_MAX`, 4); results stay in plan order; policy is checked per step |
+| `KLAUS_LOOP_CONTEXT` | on | tool outputs over `KLAUS_CONTEXT_CLIP_TOKENS` are summarized and clipped to head and tail; old history folds into a rolling summary |
+| `KLAUS_LOOP_ROUTING` | off | confirm rounds and summaries use `KLAUS_SMALL_MODEL`; planning uses `KLAUS_PLANNER_MODEL` |
+
+Why these defaults: on the 48 tasks shared with the "phase 3 before" run, live gpt-4o-mini success went from [79.2%](results/2026-12-13-all-openai-phase3-before.json) to 86.1% ([final run](results/phase3-final-live.json), 86.9% over all 153 runs) at about 20% more cost per task. Retry gave most of the gain. Routing with gpt-4o as planner cut cost 47% but lost a cart task, because the small model skipped a step on a "confirm" round, so it is opt-in. The full ablation is in [results/history.md](results/history.md) and EXPLAIN.md, and the protocol hooks (optional `reflect()`/`summarize()`, `Worker.parallel_safe`, `RetryableError`) are in [PROPOSALS.md](PROPOSALS.md).
+
+Check: `bash scripts/check_p3.sh`.
+
 ## Layout
 
 ```
