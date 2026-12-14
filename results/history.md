@@ -38,6 +38,8 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-14 | 3 routing extra | gpt-4o planner, routing on, small model gpt-4o-mini | all x2 (102 runs) | gpt-4o | 96.1% (96.1-96.1) | 1.80 | 611298 / 20622 | $0.587266 | 2.26 / 6.48 s | 13.0% | 100.0% | [results/2026-12-14-all-openai-phase3-gpt4o-routing.json](2026-12-14-all-openai-phase3-gpt4o-routing.json) |
 | 2026-12-14 | 3 final | final defaults: structured, budgets, retry, parallel, context on; routing off | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001751 / 0.003435 s | 0.0% | 100.0% | [results/phase3-final-mock.json](phase3-final-mock.json) |
 | 2026-12-14 | 3 final | final defaults: structured, budgets, retry, parallel, context on; routing off | all x3 (153 runs) | gpt-4o-mini | 86.9% (86.3-88.2) | 1.90 | 928209 / 29575 | $0.096727 | 3.249 / 8.032 s | 23.0% | 100.0% | [results/phase3-final-live.json](phase3-final-live.json) |
+| 2026-12-14 | 4 before | phase 4 before: code at 0c6e5fc (phase 3 final, no queue, no tracing) | mock x1 (46 runs) | demo (no LLM) | 28.3% | 1.04 | 0 / 0 | $0.000000 | 0.0001744 / 0.002768 s | 0.0% | 100.0% | [results/2026-12-14-mock-demo-phase4-before.json](2026-12-14-mock-demo-phase4-before.json) |
+| 2026-12-14 | 4 before | phase 4 before: code at 0c6e5fc (phase 3 final, no queue, no tracing) | all x2 (102 runs) | gpt-4o-mini | 85.3% (84.3-86.3) | 1.80 | 619954 / 19178 | $0.064621 | 3.06 / 7.874 s | 23.4% | 100.0% | [results/2026-12-14-all-openai-phase4-before.json](2026-12-14-all-openai-phase4-before.json) |
 
 ## Before phase 1
 
