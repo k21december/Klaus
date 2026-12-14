@@ -8,6 +8,12 @@ import time
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _trace_dir(tmp_path, monkeypatch):
+    """Traces from tests go to a temp dir, never to state/traces."""
+    monkeypatch.setenv("KLAUS_TRACE_DIR", str(tmp_path / "traces"))
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

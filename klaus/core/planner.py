@@ -15,6 +15,7 @@ import logging
 import re
 from typing import Any, Protocol
 
+from klaus.core import tracing
 from klaus.core.arithmetic import ArithmeticError, evaluate
 from klaus.core.config import config
 from klaus.core.pricing import cost_usd
@@ -480,6 +481,12 @@ class OpenAIPlanner:
                 "OPENAI_API_KEY is not set. Add it to the environment, "
                 "or set KLAUS_PLANNER=demo to use the offline planner."
             )
+        with tracing.tracer().start_as_current_span(f"llm.{purpose}"):
+            return self._chat_traced(key, model, purpose, messages, **extra)
+
+    def _chat_traced(
+        self, key: str, model: str, purpose: str, messages: list[dict[str, str]], **extra: Any
+    ) -> str:
         from openai import OpenAI
 
         client = OpenAI(api_key=key, timeout=60.0)
@@ -488,6 +495,7 @@ class OpenAIPlanner:
                 model=model, messages=messages, temperature=self._temperature, **extra
             )
         except Exception as exc:
+            tracing.llm_span({"model": model, "purpose": purpose}, error=exc.__class__.__name__)
             raise RuntimeError(
                 "OpenAI planning request failed. Check OPENAI_API_KEY and "
                 f"network access, or set KLAUS_PLANNER=demo. ({exc.__class__.__name__})"
@@ -507,6 +515,8 @@ class OpenAIPlanner:
                 "cost_usd": cost_usd(model, tokens_in, tokens_out, cached_in),
             }
         )
+        # The span carries the same row the eval report sums, so the two totals match.
+        tracing.llm_span(self.usage[-1])
         return response.choices[0].message.content or ""
 
     def summarize(self, goal: str, text: str, rolling: bool = False) -> str:

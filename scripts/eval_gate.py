@@ -39,10 +39,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.result:
         current = json.loads(Path(args.result).read_text())["summary"]["success_rate"]
     else:
+        import tempfile
+
         from evals import runner
         from klaus.core.planner import DemoPlanner
 
-        report = runner.run_eval(runner.load_tasks("mock"), DemoPlanner(), budget_usd=1.0)
+        with tempfile.TemporaryDirectory(prefix="klaus-gate-traces-") as traces:
+            report = runner.run_eval(runner.load_tasks("mock"), DemoPlanner(), budget_usd=1.0,
+                                     trace_dir=Path(traces))
         failed = [t["id"] for t in report["tasks"] if not t["success"]]
         current = report["summary"]["success_rate"]
         print(f"failing tasks ({len(failed)}): {', '.join(failed)}")

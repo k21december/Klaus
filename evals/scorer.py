@@ -122,6 +122,14 @@ def openai_judge(model: str = "gpt-4o-mini") -> Judge:
     client = OpenAI(timeout=60.0)
 
     def judge(goal: str, answer: str, rubric: str) -> tuple[bool, dict[str, Any]]:
+        from klaus.core import tracing
+
+        with tracing.tracer().start_as_current_span("llm.judge"):
+            verdict, usage = _judge(goal, answer, rubric)
+            tracing.llm_span({"model": model, "purpose": "judge", **usage})
+        return verdict, usage
+
+    def _judge(goal: str, answer: str, rubric: str) -> tuple[bool, dict[str, Any]]:
         response = client.chat.completions.create(
             model=model,
             temperature=0,

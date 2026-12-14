@@ -68,6 +68,9 @@ def _eval(args: argparse.Namespace) -> int:
         meta={"suite": args.suite, "date": __import__("datetime").date.today().isoformat(),
               "git_sha": runner.git_sha(), "tasks_glob": args.tasks},
         progress=progress,
+        # One JSONL trace per task run, committed next to the report.
+        trace_dir=Path(args.out) / "traces" / runner.report_name(args.suite, planner.name,
+                                                                 args.label),
     )
     path = runner.write_report(report, Path(args.out), args.suite, planner.name, args.label)
     print(runner.markdown(report))

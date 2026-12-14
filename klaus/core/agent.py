@@ -19,6 +19,7 @@ Usage::
 
 from __future__ import annotations
 
+import contextvars
 import inspect
 import json
 import logging
@@ -29,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from klaus.core import tracing
 from klaus.core.config import config
 from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
@@ -144,6 +146,44 @@ class KlausAgent:
         return self._planner.status()
 
     def handle_goal(
+        self,
+        goal: str,
+        on_event: OnEvent | None = None,
+        tool_policy: ToolPolicy | None = None,
+        budget: Budget | None = None,
+        run_id: str = "",
+    ) -> str:
+        """Plan and execute ``goal`` inside one ``klaus.run`` trace span.
+
+        Every AgentEvent is also recorded as a span event (``klaus.event``,
+        JSON payload), so the trace alone can replay the run: plans, tool
+        calls with args and results, reflections, the final answer. LLM and
+        tool calls get their own child spans. ``run_id`` (the web task id or
+        the eval task id) is stored as ``klaus.run_id`` so ``klaus trace``
+        can find it.
+        """
+        with tracing.tracer().start_as_current_span(
+            "klaus.run",
+            attributes={"klaus.run_id": run_id, "klaus.goal": goal[:500],
+                        "klaus.planner": self._planner.name},
+        ) as span:
+
+            def traced(event: AgentEvent) -> None:
+                span.add_event("klaus.event", {
+                    "type": event.type,
+                    "data": json.dumps(event.data, default=str)[:20_000],
+                })
+                if event.type == "final":
+                    span.set_attribute("klaus.successes", int(event.data.get("successes", 0)))
+                    span.set_attribute("klaus.steps", int(event.data.get("total", 0)))
+                if on_event is not None:
+                    on_event(event)
+
+            answer = self._handle_goal(goal, traced, tool_policy, budget)
+            span.set_attribute("klaus.answer", answer[:2000])
+            return answer
+
+    def _handle_goal(
         self,
         goal: str,
         on_event: OnEvent | None = None,
@@ -399,7 +439,18 @@ class KlausAgent:
 
         def timed(step: dict[str, Any]) -> tuple[dict[str, Any], int]:
             began = time.perf_counter()
-            entry = self._execute_step(step, attempt=1, retry=flags["retry"])
+            with tracing.tracer().start_as_current_span(
+                f"tool.{step['worker']}.{step['action']}",
+                attributes={"klaus.worker": step["worker"], "klaus.action": step["action"],
+                            "klaus.args": json.dumps(_public_kwargs(step["kwargs"]))},
+            ) as span:
+                entry = self._execute_step(step, attempt=1, retry=flags["retry"])
+                span.set_attribute("klaus.status", str(entry.get("status")))
+                span.set_attribute("klaus.retries", int(entry.get("attempts", 1)) - 1)
+                if entry.get("status") == "success":
+                    span.set_attribute("klaus.result", str(entry.get("result", ""))[:4000])
+                else:
+                    span.set_attribute("klaus.error", str(entry.get("error", ""))[:4000])
             return entry, int((time.perf_counter() - began) * 1000)
 
         if len(numbered) <= 1:
@@ -408,7 +459,9 @@ class KlausAgent:
         workers = max(1, int(config.number("KLAUS_PARALLEL_MAX", 4)))
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="klaus-step") as pool:
             futures = {
-                n: pool.submit(timed, step)
+                # Each pool thread gets a copy of this context, so tool spans
+                # stay children of the run span.
+                n: pool.submit(contextvars.copy_context().run, timed, step)
                 for n, step in numbered
                 if self._parallel_safe(step["worker"])
             }

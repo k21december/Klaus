@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.scorer import Judge, score
+from klaus.core import tracing
 from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.events import AgentEvent
@@ -78,8 +79,25 @@ def _live_policy(worker: str, action: str) -> bool:
     return action in LIVE_ALLOWED.get(worker, set())
 
 
-def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[str, Any]:
-    """Run one task and return its row (ROW_KEYS) plus debug fields under ``_``."""
+def run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
+             run_id: str = "") -> dict[str, Any]:
+    """Run one task in its own trace (root span ``eval.task``: the agent run
+    plus the judge call) and return its row (ROW_KEYS) plus debug fields under ``_``."""
+    run_id = run_id or task["id"]
+    with tracing.tracer().start_as_current_span(
+        "eval.task", attributes={"klaus.run_id": run_id, "eval.task_id": task["id"],
+                                 "eval.group": task["group"], "eval.suite": task["suite"]},
+    ) as span:
+        row = _run_task(task, planner, judge, run_id)
+        span.set_attribute("eval.success", bool(row["success"]))
+        span.set_attribute("eval.cost_usd", float(row["cost_usd"]))
+        row["_"]["trace_id"] = tracing.current_trace_id()
+        row["_"]["run_id"] = run_id
+    return row
+
+
+def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
+              run_id: str) -> dict[str, Any]:
     from evals.mock_workers import build_registry
 
     if task["suite"] == "live":
@@ -103,7 +121,8 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
     usage_start = len(planner.usage)
     started = time.perf_counter()
     try:
-        answer = agent.handle_goal(task["goal"], on_event=events.append, tool_policy=policy)
+        answer = agent.handle_goal(task["goal"], on_event=events.append, tool_policy=policy,
+                                   run_id=run_id)
     except Exception as exc:  # a crash is a failed task, not a crashed run
         answer = f"[eval] agent raised {exc.__class__.__name__}: {exc}"
     latency = time.perf_counter() - started
@@ -155,6 +174,17 @@ def run_task(task: dict[str, Any], planner: Any, judge: Judge | None) -> dict[st
         "answer": answer[:1500],
     }
     return row
+
+
+def _rel(path: Path) -> str:
+    try:
+        return str(Path(path).resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def report_name(suite: str, planner: str, label: str = "") -> str:
+    return f"{date.today().isoformat()}-{suite}-{planner}{'-' + label if label else ''}"
 
 
 def _pct(part: float, whole: float) -> float | None:
@@ -221,22 +251,30 @@ def run_eval(
     judge: Judge | None = None,
     meta: dict[str, Any] | None = None,
     progress: Callable[[dict[str, Any]], None] | None = None,
+    trace_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run tasks ``repeat`` times; stop launching once spent cost >= budget."""
+    """Run tasks ``repeat`` times; stop launching once spent cost >= budget.
+
+    Each task run writes its trace to ``trace_dir`` (default: KLAUS_TRACE_DIR
+    or state/traces), one ``<trace_id>.jsonl`` per run.
+    """
     tasks = list(tasks)
     rows: list[dict[str, Any]] = []
     spent = 0.0
     partial = False
     with tempfile.TemporaryDirectory(prefix="klaus-eval-") as state:
         old_state = os.environ.get("KLAUS_STATE_DIR")
+        old_traces = os.environ.get("KLAUS_TRACE_DIR")
         os.environ["KLAUS_STATE_DIR"] = state  # live utility.remember writes here
+        trace_dir = Path(trace_dir) if trace_dir else tracing.trace_dir()
+        os.environ["KLAUS_TRACE_DIR"] = str(trace_dir)
         try:
-            for _ in range(repeat):
+            for rep in range(repeat):
                 for task in tasks:
                     if spent >= budget_usd:
                         partial = True
                         break
-                    row = run_task(task, planner, judge)
+                    row = run_task(task, planner, judge, f"{task['id']}-r{rep + 1}")
                     spent += row["cost_usd"]
                     rows.append(row)
                     if progress:
@@ -244,10 +282,11 @@ def run_eval(
                 if partial:
                     break
         finally:
-            if old_state is None:
-                os.environ.pop("KLAUS_STATE_DIR", None)
-            else:
-                os.environ["KLAUS_STATE_DIR"] = old_state
+            for key, old in (("KLAUS_STATE_DIR", old_state), ("KLAUS_TRACE_DIR", old_traces)):
+                if old is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old
     summary = summarize(
         rows,
         {
@@ -261,6 +300,7 @@ def run_eval(
             "judge_calls": sum(1 for r in rows if r["_"]["judged"]),
             "loop_flags": config.loop_flags(),
             "small_model": small_model(),
+            "trace_dir": _rel(trace_dir),
             **(meta or {}),
         },
     )
@@ -332,7 +372,7 @@ def git_sha() -> str:
 def write_report(report: dict[str, Any], out_dir: Path, suite: str, planner: str,
                  label: str = "") -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{date.today().isoformat()}-{suite}-{planner}{'-' + label if label else ''}"
+    name = report_name(suite, planner, label)
     path = out_dir / f"{name}.json"
     path.write_text(json.dumps(report, indent=2) + "\n")
     path.with_suffix(".md").write_text(markdown(report))

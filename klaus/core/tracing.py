@@ -170,3 +170,19 @@ def iter_cost(spans: list[dict[str, Any]]) -> Iterator[float]:
         cost = span["attributes"].get("llm.cost_usd")
         if cost is not None:
             yield float(cost)
+
+
+def trace_totals(folder: Path) -> dict[str, Any]:
+    """Sum LLM cost and tokens over every trace file in ``folder`` (eval reconciliation)."""
+    totals: dict[str, Any] = {"traces": 0, "llm_spans": 0, "cost_usd": 0.0,
+                              "tokens_in": 0, "tokens_out": 0}
+    for path in sorted(Path(folder).glob("*.jsonl")):
+        totals["traces"] += 1
+        for span in read_trace(path):
+            attrs = span["attributes"]
+            if "llm.cost_usd" in attrs:
+                totals["llm_spans"] += 1
+                totals["cost_usd"] += float(attrs["llm.cost_usd"])
+                totals["tokens_in"] += int(attrs.get("llm.tokens_in", 0))
+                totals["tokens_out"] += int(attrs.get("llm.tokens_out", 0))
+    return totals
