@@ -286,6 +286,28 @@ Why these defaults: on the 48 tasks shared with the "phase 3 before" run, live g
 
 Check: `bash scripts/check_p3.sh`.
 
+## Queue mode, traces, costs and the run viewer (phase 4)
+
+**Queue mode** is opt-in: `KLAUS_RUNTIME=queue` (default `inprocess`). The agent still plans and checks policy in-process; each tool call goes through `QueueWorker` (`klaus/workers/queue.py`), which implements the same Worker ABC, so the planner and policy gate don't know the difference. A call becomes a Redis Streams entry `{task_id, worker, action, args, deadline}`. Workers started with `klaus worker --queue --pool N` read it with XREADGROUP in one consumer group, run it on their local registry, store the result with `SET NX` and XACK. Delivery is at-least-once. The result key and a per-task lease keep a redelivered task from running twice once one consumer holds it or has finished. A consumer that dies leaves its entry pending, and after the visibility timeout another consumer takes it with XAUTOCLAIM. After K deliveries the task goes to `klaus:q:dead` and the caller gets an error that says so. SIGTERM stops reading, finishes the current task and acks it. Why Streams rather than a plain list or Celery: see [PROPOSALS.md](PROPOSALS.md).
+
+```bash
+redis-server --port 6379 &                       # or: docker compose up redis
+klaus worker --queue --pool 4                    # in one shell
+KLAUS_RUNTIME=queue klaus run "What is 17 * 23?" # in another
+```
+
+**Load test** (`python scripts/loadtest.py`): 50 concurrent goals, one 0.1 s mock tool call each, across 1, 2 and 4 worker processes on one machine ([results/loadtest-2026-12-14.json](results/loadtest-2026-12-14.json)): 9.7, 19.2 and 36.3 tool tasks/s; goal p95 4.91, 2.45 and 1.28 s; 50/50 goals ok every time. Throughput scales close to linearly because the mock tools sleep and Redis is far from busy. That says the queue isn't the bottleneck at this size. It doesn't predict throughput for CPU-bound tools.
+
+![Queue load test](results/loadtest-2026-12-14.png)
+
+**Traces.** Every run is one OpenTelemetry trace: a `klaus.run` root span (run id, goal, each agent event as a span event), an `llm.<purpose>` span per model call (model, tokens in/out, $ cost, error) and a `tool.<worker>.<action>` span per tool call (args, result, error, retries, duration; queue wait in queue mode). In queue mode the `traceparent` rides in the stream entry, so the worker's `queue.execute` span joins the caller's trace. Spans are written as JSONL, one file per trace, under `KLAUS_TRACE_DIR` (default `state/traces/`; eval runs use `results/traces/<report>/`). OTLP export is added only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. JSONL needs no collector, can be committed next to the eval report, and `klaus trace` can read it with no other service running.
+
+**Costs.** Each web run stores its tokens, $ and trace id in SQLite (`TaskHistory`). The owner can call `GET /api/costs?by=task|user|day`. Tests check that span costs equal the eval report total to 1e-6 and that `/api/costs` totals match the spans.
+
+**Run viewer.** The console has a **Runs** tab: pick a run and it replays from its trace (plans, reflections, LLM calls with tokens and cost, tool calls with args, results and errors, the answer). It reads `GET /api/runs` and `/api/runs/{id}/trace`. The owner sees every run, everyone else only their own. In a terminal, `klaus trace <run_id>` prints the same replay for eval runs (e.g. `klaus trace st01_calc-r1`). `scripts/check_ui.py` drives it in headless Chromium at 390x844 and fails on horizontal scroll ([screenshot](results/screenshots/run-viewer-390.png)).
+
+Check: `bash scripts/check_p4.sh`.
+
 ## Layout
 
 ```

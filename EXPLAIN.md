@@ -192,3 +192,58 @@ Structured, budgets, retry, parallel and context are on. Routing is off. Retry g
 
 5. **How did you change the Planner protocol without breaking DemoPlanner?**
    I didn't add required methods. The agent looks up `reflect` and `summarize` with `getattr` (`agent.py:436`) and falls back to a reflection built from step statuses, or to clipping without a summary. Workers opt in with a `parallel_safe` attribute and `RetryableError`. The options are written up in PROPOSALS.md.
+
+## Phase 4: distributed runtime and observability (2026-12-14)
+
+### What changed
+
+- **Queue mode** (`KLAUS_RUNTIME=queue`, off by default). `QueueWorker` (`klaus/workers/queue.py:94`) implements the Worker ABC, so the planner, argument validation and the execution-time policy check are untouched. `run()` XADDs `{task_id, worker, action, args, deadline, traceparent}` to the `klaus:q:tasks` stream (`queue.py:137`) and waits on a per-task result list (`queue.py:154`). `klaus worker --queue --pool N` runs N `Consumer`s in one consumer group (`queue.py:211`, `queue.py:412`).
+- **Load test** (`scripts/loadtest.py`): 50 goals over 1/2/4 worker processes, results in `results/loadtest-2026-12-14.json` and `.png`.
+- **Tracing** (`klaus/core/tracing.py`): one OpenTelemetry trace per run, with spans for each LLM call and each tool call, written by a small JSONL `SpanExporter` (`tracing.py:76`). OTLP export is added only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`tracing.py:112`).
+- **Cost accounting**: `TaskHistory.finish` stores tokens, $ and the trace id per run (`klaus/core/history.py:234`); `TaskHistory.costs` groups by task, user or day (`history.py:258`), exposed owner-only at `GET /api/costs` (`klaus/web/app.py:431`).
+- **Run viewer**: a Runs tab in the console (`web/src/RunViewer.tsx`) backed by `GET /api/runs` and `/api/runs/{id}/trace` (`app.py:442`, `app.py:449`), plus `klaus trace <run_id>` in the terminal (`klaus/cli.py`). `scripts/check_ui.py` checks it at 390x844.
+
+### At-least-once delivery, and why idempotency makes it safe
+
+Redis Streams with a consumer group give at-least-once delivery. An entry stays in the pending list until a consumer XACKs it. If the consumer dies first, the entry is redelivered. So the same task can arrive more than once, and the consumer has to make the repeat harmless:
+
+1. **Result slot with `SET NX`** (`queue.py:390`). The first result written for a task id wins. A redelivered entry whose result already exists is acked without running (`queue.py:271`). A caller that resubmits the same id gets the first result.
+2. **Lease with `SET NX PX`** (`queue.py:288`). Only one consumer runs a task id at a time. A heartbeat thread refreshes the lease and the entry's idle time while the task runs (`queue.py:374`), so a slow task isn't mistaken for a dead one.
+3. **XAUTOCLAIM** (`queue.py:256`). Each consumer periodically claims entries idle longer than the visibility timeout. A SIGKILLed consumer stops heartbeating, its lease expires, and another consumer takes the task. `tests/test_queue.py:152` does exactly this with two real worker processes and a 2 s task.
+4. **Dead letters** (`queue.py:398`). Redis counts deliveries per entry. After `max_deliveries` the task is copied to `klaus:q:dead` with its last error, and the caller gets a `DeadLetter` result instead of waiting until its timeout.
+5. **Deadlines**. The caller stops waiting at the deadline. The consumer also refuses to start an expired task and caps a running call at the time left (`queue.py:280`).
+6. **Graceful shutdown**. SIGTERM sets a stop event (`klaus/cli.py:100`). Consumers finish and ack the current task, then exit (`tests/test_queue.py:135`).
+
+The limit, stated plainly: this guarantees a task id produces one result and never runs on two consumers at once. It does not make an arbitrary side effect exactly-once. If a consumer dies *after* the side effect and *before* `SET NX` stores the result, the redelivery repeats the effect. The kill test kills the worker during its sleep, before the effect. Real side-effecting tools (send email, place order) would need to key their effect on the task id themselves. Today the queue is only used for tools that are read-only or already idempotent.
+
+### Why JSONL traces
+
+One file per trace, one span per line. It needs no collector or database. It can be committed next to the eval report it explains, and `klaus trace` and the viewer read it with plain `json`. Lines are appended with `O_APPEND`, so a queue worker in another process can write its `queue.execute` span into the same file as the caller. The trace context travels in the stream entry (`queue.py:149` injects it, `queue.py:309` extracts it). Spans are exported synchronously (`SimpleSpanProcessor`), so the trace is complete on disk when `handle_goal` returns. Costs a little latency per span; see the eval numbers below. OTLP is there for when a real backend (Jaeger, Honeycomb) is wanted.
+
+### How cost totals reconcile
+
+There is a single source for cost: the planner's usage row for each call. `OpenAIPlanner` appends the row and then puts the same row on the `llm.*` span (`klaus/core/planner.py:519`). The eval report sums the rows and `trace_totals` (`tracing.py:179`) sums the spans, so they can only differ if a call is missing from one side. `tests/test_tracing.py` checks a fresh fake-OpenAI eval, every committed traced report, and `/api/costs` against span costs, each to 1e-6. The web runner stores the usage rows that a run added (`klaus/web/runner.py:94`). That slice is a shortcut: two goals sharing one planner at the same moment would count each other's calls. The comment there says so.
+
+### Trade-offs
+
+- Queue mode adds a Redis round trip (about 1 ms locally) and a moving part. That's why in-process stays the default. It pays off when tools are slow or must run on another machine.
+- Streams over Celery: no broker abstraction to learn, and the primitives (pending list, XAUTOCLAIM, delivery count) map one to one onto the guarantees above. Celery would hide them. A plain list has no pending list, so a dead worker loses its task. See PROPOSALS.md.
+- Synchronous JSONL export puts a file write on each span.
+- The load test's mock tools only sleep, so its near-linear scaling says the queue isn't the bottleneck at this size. It doesn't predict CPU-bound throughput.
+
+### Interview questions
+
+1. **A worker dies mid-task. Walk me through what happens.**
+   Its entry stays pending in the group and its lease stops being refreshed (`klaus/workers/queue.py:374`). After the visibility timeout another consumer's `reclaim()` XAUTOCLAIMs it (`queue.py:256`), takes the lease (`queue.py:288`) and runs it. The caller is still blocked on the result list, so it just gets the answer later. `tests/test_queue.py:152` SIGKILLs the holder of a 2 s task and asserts the survivor finishes it with `deliveries == 2` and one side effect.
+
+2. **Is it exactly-once?**
+   No, at-least-once with deduplication. `SET NX` on the result (`queue.py:390`) and the lease mean one result per task id and no concurrent runs. A crash between the side effect and the result write still repeats the effect. Exactly-once side effects need the tool to be idempotent on the task id.
+
+3. **How do you stop a poison task from cycling forever?**
+   Each delivery bumps Redis's `times_delivered` for the entry. `handle()` reads it (`queue.py:265`) and past `max_deliveries` moves the task to `klaus:q:dead` and finishes it with a `DeadLetter` error (`queue.py:398`). `tests/test_queue.py:110` covers it.
+
+4. **How do you know the trace cost matches the eval report?**
+   Both sum the same usage row: the planner appends it and puts it on the span (`klaus/core/planner.py:519`). `tests/test_tracing.py:42` runs an eval with a fake OpenAI client and compares the totals to 1e-6. The parametrized test at `tests/test_tracing.py:75` does the same for every committed traced report.
+
+5. **How does a span from a worker process end up in the caller's trace?**
+   `submit()` adds the W3C `traceparent` to the stream entry (`queue.py:149`). The consumer starts its `queue.execute` span with `extract_context(fields)` as parent (`queue.py:309`), and the JSONL exporter appends it to the same `<trace_id>.jsonl` (`klaus/core/tracing.py:76`). `tests/test_queue.py:177` asserts it.
