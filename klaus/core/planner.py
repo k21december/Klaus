@@ -108,21 +108,27 @@ Given the user's goal and any prior step results, reply with an object:
   "worker", "action",
   "args_json": the action's keyword arguments as a JSON object string, e.g. "{\\"expression\\": \\"2+2\\"}",
   "reason": one line on why the step is needed,
-  "depends_on": 0-based indexes of earlier steps in THIS list whose results
-  this step needs ([] if it needs none; steps with [] may run in parallel).
+  "depends_on": 0-based indexes of earlier steps in THIS list that must
+  finish before this one starts (e.g. open a page before reading it); [] if
+  none. Steps with [] may run in parallel.
 
 Rules:
-1. "steps" is [] when the goal is already satisfied by prior results."""
+1. "steps" is [] when the goal is already satisfied by prior results, or
+   when no listed tool can do it (say so in "next"; do not ask the user
+   questions through a tool).
+2. Only include a step whose arguments you can fill in now. A step whose
+   arguments need an earlier step's result (a number, an id, a URL) goes in
+   the next round, after you have seen that result."""
 
 _STRUCTURED_RULES = """\
-2. Use only workers and actions listed above.
-3. If a previous step failed or was unavailable, adapt your plan.
-4. Do not repeat actions listed as blocked.
-5. Keep plans short — prefer fewer, well-chosen steps.
-6. Hard-gated actions (checkout, submit_application) do not complete the
+3. Use only workers and actions listed above.
+4. If a previous step failed or was unavailable, adapt your plan.
+5. Do not repeat actions listed as blocked.
+6. Keep plans short — prefer fewer, well-chosen steps.
+7. Hard-gated actions (checkout, submit_application) do not complete the
    real-world action. Do not claim an order was placed or an application
    was submitted.
-7. args_json must match the action's "args" JSON Schema: required fields
+8. args_json must match the action's "args" JSON Schema: required fields
    present, correct types, no extra fields. If a step failed with
    "invalid_args", fix the named field and call the action again.
 """
