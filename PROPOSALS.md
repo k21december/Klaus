@@ -139,3 +139,65 @@ B, built. The hooks are:
 
 Open question for Krishaan: should `RemoteWorker` let the remote side mark an action
 idempotent, so its network failures can be retried?
+
+## A task queue between the agent and its workers (phase 4)
+
+### Problem
+
+`KlausAgent._execute_step` calls `worker.run()` on its own thread (or on its small
+parallel pool). That is fine for one person's assistant and wrong for a shared service:
+
+- A tool call that takes seconds (a browser, Outlook) holds an agent thread, so the
+  number of goals in flight is capped by threads in the web process.
+- If the process dies mid-call, the call is gone. Nothing records that it was started,
+  so nothing can finish it or report that it failed.
+- Workers can't scale apart from the planner. Remote workers (phase 2) move one worker
+  to another box, but each still serves one HTTP request at a time and there is no
+  pool, no retry after a crash, and no place where a poisoned call ends up.
+
+The roadmap asks for a queue with a worker pool, per-task timeouts, idempotent task
+ids, a dead-letter queue and graceful shutdown, and a test that killing a worker
+mid-task does not lose the task.
+
+### Options
+
+**A. Redis list (LPUSH / BRPOPLPUSH).** The smallest thing that works. A consumer
+moves a task to a per-consumer "processing" list. But a crashed consumer's list must
+be found and drained by hand-written code, there is no delivery count (so no automatic
+dead-letter), and there is no record of who holds what.
+
+**B. Redis Streams with a consumer group.** `XADD` appends a task; `XREADGROUP` hands
+each task to exactly one consumer in the group and puts it in that consumer's
+pending-entries list (PEL) until `XACK`. Redis tracks idle time and a delivery count
+per pending entry, so `XAUTOCLAIM` can move tasks idle longer than a visibility timeout
+from a dead consumer to a live one, and the delivery count gives the dead-letter rule
+for free. One extra dependency (redis-server), which docker compose can run.
+
+**C. Celery (or RQ / Dramatiq) on Redis.** Gives retries, timeouts and a worker CLI out of
+the box. But Celery owns the worker process model, its own serialization and its own
+retry semantics, which would sit beside (and fight) the agent's retry and policy logic
+from phase 3. It is also a large surface to explain for a ~300-line need, and its
+`acks_late` + visibility-timeout behaviour on Redis is the same at-least-once delivery
+that option B shows directly.
+
+### Recommendation
+
+**B, Streams with a consumer group**, plugged in as a `Worker`:
+
+- `QueueWorker` (in `klaus/workers/queue.py`) implements the `Worker` ABC. The registry
+  holds one per worker name, with the real worker's `describe()` and `schemas()`, so the
+  planner, the execution-time policy gate and argument validation do not change. Its
+  `run()` pushes `{task_id, worker, action, args, deadline}` with `XADD` and blocks on
+  the result.
+- `klaus worker --queue --pool N` runs N consumers that `XREADGROUP`, execute against
+  their local registry, write the result, and `XACK`. A reclaim step runs `XAUTOCLAIM`.
+- Delivery is at-least-once. Idempotency comes from the task id: the result is written
+  with `SET NX`, so the first result wins, and a consumer that sees a result already
+  there acks without running the tool again.
+- In-process execution stays the default. Queue mode is opt-in with `KLAUS_RUNTIME=queue`
+  (needs `KLAUS_REDIS_URL` and at least one `klaus worker --queue` process).
+
+What this does not give: exactly-once side effects. If a consumer dies after the tool's
+side effect but before it writes the result, the reclaimed task runs again. Tools with
+real side effects should take the task id as their own idempotency key; Klaus's tools do
+not yet, and that is written down as a limit, not hidden.
