@@ -24,9 +24,9 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from klaus import __version__
-from klaus.core.policy import BLOCKED_MESSAGE, policy_for
+from klaus.core.policy import BLOCKED_MESSAGE, approval_reason, policy_for
 from klaus.core.registry import WorkerRegistry
-from klaus.core.schema import check_args
+from klaus.core.schema import check_args, scopes_of
 
 SEP = "__"
 
@@ -60,6 +60,12 @@ def build_server(registry: WorkerRegistry, *, owner: bool) -> Server:
         except KeyError:
             raise ValueError(f"Unknown tool {name!r}.") from None
         schema = worker.schemas().get(action)
+        if not policy(worker_name, action, scopes=scopes_of(schema)):
+            raise ValueError(f"{name}: {BLOCKED_MESSAGE}")
+        # No human is on this path to press Approve, so risky calls are refused.
+        reason = approval_reason(schema, arguments)
+        if reason:
+            raise ValueError(f"{name}: needs owner approval ({reason}); not available over MCP.")
         problem = check_args(schema, arguments) if schema is not None else None
         if problem:
             raise ValueError(

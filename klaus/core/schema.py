@@ -102,3 +102,12 @@ def scopes_of(schema: dict[str, Any] | None) -> frozenset[str]:
     if isinstance(declared, list) and declared and set(declared) <= set(SCOPES):
         return frozenset(declared)
     return frozenset({"external"})
+
+
+def with_scopes(schemas: dict[str, dict[str, Any]],
+                scopes: dict[str, tuple[str, ...]]) -> dict[str, dict[str, Any]]:
+    """Tag each action's schema with its scopes; every action must have one."""
+    missing = set(schemas) - set(scopes)
+    if missing:
+        raise ValueError(f"actions without a scope: {sorted(missing)}")
+    return {action: scoped(schema, *scopes[action]) for action, schema in schemas.items()}

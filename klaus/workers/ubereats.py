@@ -27,7 +27,7 @@ from typing import Any
 
 from klaus.core.coerce import coerce_bool
 from klaus.core.notifier import notify
-from klaus.core.schema import BOOL, STR, args
+from klaus.core.schema import BOOL, STR, args, with_scopes
 from klaus.workers.base import Worker
 from klaus.workers.web import (
     _SCREENSHOT_DIR,
@@ -497,6 +497,15 @@ def _checkout(confirm: bool = False) -> str:
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "search_restaurants": ("read", "external"),
+    "get_menu": ("read", "external"),
+    "add_to_cart": ("write", "external"),
+    "checkout": ("money",),
+}
+
+
 class UberEatsWorker(Worker):
     """Uber Eats food ordering worker.
 
@@ -551,7 +560,7 @@ class UberEatsWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "search_restaurants": args(("query",), query=STR, location=STR),
             "get_menu": args(("restaurant_id",), restaurant_id=STR),
             "add_to_cart": args(
@@ -560,7 +569,7 @@ class UberEatsWorker(Worker):
                 qty={"type": "integer", "minimum": 1},
             ),
             "checkout": args(confirm=BOOL),
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

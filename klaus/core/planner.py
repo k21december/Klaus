@@ -345,8 +345,9 @@ def _lean(schema: Any) -> Any:
     a schema object and stays.
     """
     if isinstance(schema, dict):
+        # x-klaus-* (scopes, approval triggers) is for the policy, not the model.
         return {k: _lean(v) for k, v in schema.items()
-                if not (k == "title" and isinstance(v, str))}
+                if not (k == "title" and isinstance(v, str)) and not k.startswith("x-klaus-")}
     if isinstance(schema, list):
         return [_lean(v) for v in schema]
     return schema

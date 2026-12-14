@@ -36,7 +36,7 @@ from openai import OpenAI
 from klaus.core.coerce import coerce_bool
 from klaus.core.config import config
 from klaus.core.notifier import notify
-from klaus.core.schema import BOOL, STR, args
+from klaus.core.schema import BOOL, STR, args, with_scopes
 from klaus.workers.base import Worker
 from klaus.workers.web import (
     _SCREENSHOT_DIR,
@@ -535,6 +535,14 @@ def _submit_application(
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "find_postings": ("read", "external"),
+    "prepare_application": ("write",),
+    "submit_application": ("write", "external"),
+}
+
+
 class JobsWorker(Worker):
     """Automated job-application workflow worker for Handshake.
 
@@ -587,7 +595,7 @@ class JobsWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "find_postings": args(
                 query=STR,
                 filters=args(location=STR, job_type=STR),
@@ -601,7 +609,7 @@ class JobsWorker(Worker):
                 materials={"type": "object"},
                 confirm=BOOL,
             ),
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

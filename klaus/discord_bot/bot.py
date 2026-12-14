@@ -29,7 +29,7 @@ from openai import OpenAI
 from klaus.core import notifier
 from klaus.core.config import config
 from klaus.core.context import current_user_id
-from klaus.core.policy import policy_for
+from klaus.core.policy import load_workspace, policy_for
 
 log = logging.getLogger(__name__)
 
@@ -282,6 +282,15 @@ async def on_ready() -> None:
     notifier.set_discord_client(client)
 
 
+def discord_policy(message: discord.Message, owner: bool):
+    """Tool policy for this message: its workspace is the guild id ("dm" outside a guild)."""
+    from klaus.core.history import TaskHistory
+
+    guild = getattr(message, "guild", None)
+    workspace = str(guild.id) if guild else "dm"
+    return policy_for(owner, load_workspace(workspace, TaskHistory()))
+
+
 @client.event
 async def on_message(message: discord.Message) -> None:
     """Handle incoming messages."""
@@ -338,7 +347,7 @@ async def on_message(message: discord.Message) -> None:
             # Non-owners keep their own notes instead of reading the owner's.
             token = current_user_id.set("local" if owner else f"discord:{message.author.id}")
             try:
-                result = agent.handle_goal(user_query, tool_policy=policy_for(owner))
+                result = agent.handle_goal(user_query, tool_policy=discord_policy(message, owner))
             finally:
                 current_user_id.reset(token)
             # Split long results across multiple messages.

@@ -20,7 +20,7 @@ from typing import Any
 from klaus.core.arithmetic import ArithmeticError, format_result
 from klaus.core.config import config
 from klaus.core.context import current_user_id
-from klaus.core.schema import NO_ARGS, STR, args
+from klaus.core.schema import NO_ARGS, STR, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -94,6 +94,17 @@ def _recall() -> str:
     return "\n".join(lines)
 
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "now": ("read",),
+    "calculate": ("read",),
+    "remember": ("write",),
+    "recall": ("read",),
+    "echo": ("read",),
+    "help": ("read",),
+}
+
+
 class UtilityWorker(Worker):
     """Offline tools that make the planner demonstrable without credentials."""
 
@@ -124,14 +135,14 @@ class UtilityWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "now": NO_ARGS,
             "calculate": args(("expression",), expression=STR),
             "remember": args(("text",), text={"type": "string", "minLength": 1}),
             "recall": NO_ARGS,
             "echo": args(("text",), text=STR),
             "help": NO_ARGS,
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         self._assert_action(action)

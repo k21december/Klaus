@@ -36,7 +36,7 @@ from klaus.core.events import AgentEvent
 from klaus.core.planner import DEFAULT_MODEL, Planner, build_planner
 from klaus.core.policy import BLOCKED_MESSAGE, ToolPolicy, policy_for
 from klaus.core.registry import WorkerRegistry
-from klaus.core.schema import SchemaError, check_args
+from klaus.core.schema import SchemaError, check_args, scopes_of
 
 log = logging.getLogger(__name__)
 
@@ -213,6 +213,7 @@ class KlausAgent:
         """
         if tool_policy is None:
             tool_policy = policy_for(False)
+        allowed = self._scoped_policy(tool_policy)
         flags = config.loop_flags()
         if flags["budgets"]:
             budget = budget or Budget.from_env()
@@ -246,7 +247,7 @@ class KlausAgent:
             try:
                 extra: dict[str, Any] = {}
                 if self._planner_takes_schemas:
-                    extra["schemas"] = _visible_tools(self._registry.schemas_all(), tool_policy)
+                    extra["schemas"] = _visible_tools(self._registry.schemas_all(), allowed)
                 planner_history = (
                     self._context_history(goal, history, context, flags)
                     if flags["context"]
@@ -254,7 +255,7 @@ class KlausAgent:
                 )
                 plan = self._planner.plan(
                     goal,
-                    _visible_tools(self._registry.list_all(), tool_policy),
+                    _visible_tools(self._registry.list_all(), allowed),
                     planner_history,
                     sorted(blocked),
                     **extra,
@@ -341,7 +342,7 @@ class KlausAgent:
                 denied_step = None
                 runnable = []
                 for step in batch:
-                    if not tool_policy(step["worker"], step["action"]):
+                    if not allowed(step["worker"], step["action"]):
                         denied_step = step
                         break
                     runnable.append(step)
@@ -431,6 +432,31 @@ class KlausAgent:
             history.append({"step": "budget_exceeded", "status": "stopped", **_public_stop(stop)})
         self._emit_final(on_event, answer, history, started, stop)
         return answer
+
+    def _schema(self, worker_name: str, action: str) -> dict[str, Any] | None:
+        try:
+            return self._registry.get(worker_name).schemas().get(action)
+        except KeyError:
+            return None
+
+    def _scoped_policy(self, tool_policy: ToolPolicy) -> Callable[[str, str], bool]:
+        """``tool_policy`` with each action's declared scopes passed in.
+
+        Policies written before scopes take ``(worker, action)`` only; they
+        are called that way, so they keep working unchanged.
+        """
+        try:
+            takes_scopes = "scopes" in inspect.signature(tool_policy).parameters
+        except (TypeError, ValueError):
+            takes_scopes = False
+        if not takes_scopes:
+            return tool_policy
+
+        def allowed(worker_name: str, action: str) -> bool:
+            scopes = scopes_of(self._schema(worker_name, action))
+            return bool(tool_policy(worker_name, action, scopes=scopes))
+
+        return allowed
 
     def _run_batch(
         self, numbered: list[tuple[int, dict[str, Any]]], flags: dict[str, bool]
@@ -718,7 +744,7 @@ class KlausAgent:
 
 def _visible_tools(
     tools: dict[str, dict[str, Any]],
-    tool_policy: ToolPolicy,
+    tool_policy: Callable[[str, str], bool],
 ) -> dict[str, dict[str, Any]]:
     visible: dict[str, dict[str, Any]] = {}
     for name, actions in tools.items():

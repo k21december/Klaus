@@ -28,7 +28,7 @@ from typing import Any
 from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from klaus.core.config import config
-from klaus.core.schema import NO_ARGS, STR, args
+from klaus.core.schema import NO_ARGS, STR, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -255,6 +255,18 @@ def _screenshot(path: str | None = None) -> str:
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "open": ("read", "external"),
+    "get_text": ("read", "external"),
+    "get_html": ("read", "external"),
+    "click": ("write", "external"),
+    "fill": ("write", "external"),
+    "screenshot": ("write",),
+    "close": ("read",),
+}
+
+
 class WebWorker(Worker):
     """Shared browser-automation worker.
 
@@ -314,7 +326,7 @@ class WebWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "open": args(("url",), url=STR),
             "get_text": args(("selector",), selector=STR),
             "get_html": NO_ARGS,
@@ -322,7 +334,7 @@ class WebWorker(Worker):
             "fill": args(("selector", "value"), selector=STR, value=STR),
             "screenshot": args(path=STR),
             "close": NO_ARGS,
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

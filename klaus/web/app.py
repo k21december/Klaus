@@ -32,7 +32,7 @@ from klaus.core import tracing
 from klaus.core.agent import KlausAgent
 from klaus.core.config import config
 from klaus.core.history import TaskHistory
-from klaus.core.policy import policy_for, tool_allowed
+from klaus.core.policy import Workspace, load_workspace, policy_for, tool_allowed
 from klaus.core.schema import SchemaError, check_schema
 from klaus.core.coerce import coerce_bool
 from klaus.web.auth import (
@@ -147,8 +147,16 @@ def _user_from_request(request: Request) -> dict[str, Any]:
     return user
 
 
-def _policy_for(user: dict[str, Any]) -> Callable[[str, str], bool]:
-    return policy_for(bool(user["is_owner"]))
+def _require_owner(request: Request) -> dict[str, Any]:
+    user = _user_from_request(request)
+    if not user["is_owner"]:
+        raise HTTPException(status_code=403, detail="Owner only.")
+    return user
+
+
+def _policy_for(user: dict[str, Any], history: TaskHistory | None = None) -> Callable[..., bool]:
+    # The console is one workspace, "web"; its config is in SQLite or the file default.
+    return policy_for(bool(user["is_owner"]), load_workspace("web", history))
 
 
 def _present_workers(rows: list[dict[str, Any]], user: dict[str, Any]) -> list[dict[str, Any]]:
@@ -439,6 +447,23 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
 
+    @app.get("/api/workspaces/{name}")
+    def get_workspace(name: str, request: Request) -> dict[str, Any]:
+        """Tool policy of one workspace ("web" or a Discord guild id). Owner only."""
+        _require_owner(request)
+        return load_workspace(name, _history(request)).to_config()
+
+    @app.put("/api/workspaces/{name}")
+    def put_workspace(name: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        """Store a workspace's policy in SQLite. Unknown scopes are rejected."""
+        user = _require_owner(request)
+        try:
+            cfg = Workspace.from_config(name, body).to_config()
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        _history(request).set_workspace_config(name, cfg, user["email"])
+        return cfg
+
     @app.get("/api/runs")
     def runs(request: Request, limit: int = 40) -> dict[str, Any]:
         """Recent runs for the run viewer: every account's for the owner, else your own."""
@@ -479,7 +504,7 @@ def create_app(
             goal,
             None,
             user["id"],
-            _policy_for(user),
+            _policy_for(user, _history(request)),
         )
 
     @app.websocket("/api/ws")
@@ -585,7 +610,7 @@ async def _stream_goal(
                 goal,
                 on_event,
                 user["id"],
-                _policy_for(user),
+                _policy_for(user, history),
                 cancel,
             )
         finally:

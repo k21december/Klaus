@@ -97,6 +97,17 @@ class TaskHistory:
                                  ("trace_id", "TEXT")):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
+            # Per-workspace tool policy (klaus/core/policy.py, Workspace).
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    name TEXT PRIMARY KEY,
+                    config_json TEXT NOT NULL,
+                    updated_by TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
 
     def create_user(self, email: str, password_hash: str, *, is_owner: bool = False) -> str:
         """Insert a user. Raises ``ValueError`` if the email is taken."""
@@ -195,6 +206,26 @@ class TaskHistory:
             return
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(raw),))
+
+    def workspace_config(self, name: str) -> dict[str, Any] | None:
+        """The stored policy config for a workspace, or ``None`` (use the file default)."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT config_json FROM workspaces WHERE name = ?", (name,)
+            ).fetchone()
+        return json.loads(row["config_json"]) if row else None
+
+    def set_workspace_config(self, name: str, cfg: dict[str, Any], updated_by: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO workspaces (name, config_json, updated_by, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET config_json = excluded.config_json,
+                    updated_by = excluded.updated_by, updated_at = excluded.updated_at
+                """,
+                (name, json.dumps(cfg), updated_by, _utcnow()),
+            )
 
     def create(self, goal: str, user_id: str = "local") -> str:
         """Insert a running task and return its id."""

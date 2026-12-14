@@ -27,7 +27,7 @@ from typing import Any
 from openai import OpenAI
 
 from klaus.core.config import config
-from klaus.core.schema import NO_ARGS, args
+from klaus.core.schema import NO_ARGS, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -238,6 +238,13 @@ def _generate(spec: str) -> str:
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "generate": ("write",),
+    "list_templates": ("read",),
+}
+
+
 class ProjectsWorker(Worker):
     """Project generation and scaffolding worker.
 
@@ -280,10 +287,10 @@ class ProjectsWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "generate": args(("spec",), spec={"type": "string", "minLength": 1}),
             "list_templates": NO_ARGS,
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

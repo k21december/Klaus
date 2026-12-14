@@ -18,7 +18,7 @@ import logging
 from typing import Any
 
 from klaus.core.config import config
-from klaus.core.schema import STR, args
+from klaus.core.schema import STR, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -209,6 +209,13 @@ def _add_agenda_item(
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "list_agenda_items": ("read", "external"),
+    "add_agenda_item": ("write", "external"),
+}
+
+
 class NotionWorker(Worker):
     """Notion agenda/task worker.
 
@@ -252,12 +259,12 @@ class NotionWorker(Worker):
 
     def schemas(self) -> dict[str, dict[str, Any]]:
         """JSON Schema per action; the agent validates arguments before run()."""
-        return {
+        return with_scopes({
             "list_agenda_items": args(database_id=STR),
             "add_agenda_item": args(
                 ("title",), database_id=STR, title=STR, date=STR, notes=STR
             ),
-        }
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.
