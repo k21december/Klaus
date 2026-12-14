@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from klaus.core import tracing
+from klaus.core import injection, tracing
 from klaus.core.approvals import Approver, deny_all
 from klaus.core.config import config
 from klaus.core.events import AgentEvent
@@ -389,6 +389,10 @@ class KlausAgent:
                     )
                 for n, step, entry, duration in self._run_batch(numbered, flags):
                     history.append(entry)
+                    if entry.get("injection_flag"):
+                        self._emit(on_event, AgentEvent("injection_flag", {
+                            "n": n, "worker": step["worker"], "action": step["action"],
+                            "patterns": entry["injection_flag"]}))
                     self._emit(
                         on_event,
                         AgentEvent(
@@ -528,6 +532,11 @@ class KlausAgent:
                 span.set_attribute("klaus.retries", int(entry.get("attempts", 1)) - 1)
                 if entry.get("status") == "success":
                     span.set_attribute("klaus.result", str(entry.get("result", ""))[:4000])
+                    if hits := injection.scan(entry.get("result")):
+                        # Flag, not filter: the planner still sees it, as untrusted data.
+                        entry["injection_flag"] = hits
+                        entry["note"] = injection.UNTRUSTED_NOTE
+                        span.set_attribute("klaus.injection_flag", ",".join(hits))
                 else:
                     span.set_attribute("klaus.error", str(entry.get("error", ""))[:4000])
             return entry, int((time.perf_counter() - began) * 1000)
