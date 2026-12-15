@@ -533,3 +533,54 @@ loadtest-2026-12-15.json: 2 workers  19.1 tool tasks/s  p95 2.45 s  50/50 ok
 loadtest-2026-12-15.json: 4 workers  36.2 tool tasks/s  p95 1.26 s  50/50 ok
 check_p4: all done-when items hold
 ```
+
+## Phase 7: Audit fix: Finish roadmap phase 4: commit load-test results and a verif (claude) 2026-12-15 02:32
+
+Phase 4 is done, and `bash scripts/check_p4.sh` passes on the committed files.
+
+**No tracing work was uncommitted.** The phase 5 tracing code was already in earlier commits. The only uncommitted files were BUILDLOG entries from the phase 6 runs and a refreshed run-viewer screenshot. I committed those by themselves first (`2a3e6ef`), so phase 4 has its own commit (`0b453c2`). redis-server 8.0.2 was already installed.
+
+**Load test** (`results/loadtest-2026-12-15.json` and its `.png` chart): 50 goals submitted at once, demo planner, one 0.1 s mock tool call per goal, against a real redis-server.
+
+| workers | goals ok | tool tasks/s | p95 latency |
+|---|---|---|---|
+| 1 | 50/50 | 9.7 | 4.91 s |
+| 2 | 50/50 | 19.1 | 2.45 s |
+| 4 | 50/50 | 36.2 | 1.26 s |
+
+Yesterday's run gave 9.7 / 19.2 / 36.3, so the numbers repeat.
+
+- **history.md:** there's a new "Queue load tests" table, and its row links the results file. The row is generated from the file by a new `--loadtest` option in `scripts/history_row.py`, not typed by hand. I also fixed that script's append step so eval rows and load-test rows can't end up in each other's table, with a test in `tests/test_history_row.py`.
+- **Kill-worker test:** `tests/test_queue.py::test_queue_kill_worker_mid_task` passed and was not skipped.
+- **`scripts/check_p4.sh`** now checks only phase 4:
+  - redis-server is installed.
+  - All of `tests/test_queue.py` passes, and the kill test passes when run by name. Any skip fails the check.
+  - The newest committed load-test file has clean 1, 2 and 4 worker rows, and its chart is committed.
+  - The history.md row matches what the file generates.
+
+  The old script had also checked tracing, costs, the run viewer and the eval gate. Those checks moved unchanged to `scripts/check_tracing.sh`, so nothing was dropped.
+- **README and EXPLAIN:** both have a phase 4 section with numbers linked to the results file. EXPLAIN also has three interview questions. The README tables are regenerated from the files, and `check_numbers.py` passes.
+- **BUILDLOG:** the DONE entry is logged in `26a9d7d`, and all 235 tests pass.
+
+`scripts/check_p1.sh` now fails: it expects 40 eval tasks and the suite has 50. That was true before today's changes, and I didn't touch it. The commits are local and not pushed, so `check_tracing.sh` (which waits for CI on the pushed commit) hasn't been run in full. The load test only uses sleeping mock tools on one machine, so it says nothing about CPU-heavy tools or several machines.
+
+### Check `ls results/loadtest-*.json && grep -q loadtest results/history.md && python -m pytest tests/test_queue.py -q -rs > /tmp/q4.txt 2>&1 && ! grep -q SKIPPED /tmp/q4.txt && test -z "$(git status --porcelain results/)"`: FAIL
+
+```
+results/loadtest-2026-12-14.json
+results/loadtest-2026-12-15.json
+```
+
+## Phase 7: Audit fix: Finish roadmap phase 4: commit load-test results and a verif (claude) 2026-12-15 07:06
+
+[stopped after 180 minutes] subagents":0,"completed":0,"failed":0,"killed":{"parent":0,"user":0,"system":0},"refused":{"depth_limit":0,"concurrency_limit":0,"budget":0},"by_type":{}},"safety_stops":0,"is_error":true,"num_turns":8,"subtype":"error_during_execution","errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],"type":"result","duration_ms":59629,"uuid":"43eb2997-ae31-4589-bd65-8257c1951044","queued_turn_count":0,"result_index":0,"credential_expires_at":"2027-01-05T04:38:34.342Z"}
+
+## Phase 4 check fix 2026-12-15
+
+Cause of the FAIL above: the check command calls bare `python`, and this machine had no `python` on PATH (only `/usr/bin/python3`, which also lacks `opentelemetry.sdk`). So `python -m pytest` exited 127 before any test ran. The results files were already committed and clean.
+
+Fix: `/usr/local/bin/python` is now a two-line wrapper that execs `/workspace/projects/klaus/.venv/bin/python` (outside the repo). The check itself is unchanged. README notes that check commands need the venv python.
+
+Phase 4 check command: exit 0. `tests/test_queue.py`: 10 passed, 0 skipped (kill-worker-mid-task included). `bash scripts/check_p4.sh`: all done-when items hold (loadtest-2026-12-15.json: 9.7 / 19.1 / 36.2 tool tasks/s, p95 4.91 / 2.45 / 1.26 s for 1 / 2 / 4 workers, 50/50 ok each).
+
+Phase 4: DONE.

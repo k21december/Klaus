@@ -160,6 +160,8 @@ Why the script refuses: the sample password is public in this repo, so a console
 
 The manual route still works: create the venv, `pip install -r requirements.txt`, build `web/`, copy `.env`, then `python -m klaus.web`.
 
+The roadmap check commands call bare `python`, so run them with `.venv` activated (or with a `python` on PATH that is the venv interpreter). On a box with only `python3`, `python -m pytest` fails with `command not found`, and the system `python3` lacks project deps such as `opentelemetry-sdk`.
+
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and sign in with `KLAUS_OWNER_EMAIL` and that password.
 
 ![Sign in](docs/screenshots/login.png)
