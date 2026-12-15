@@ -42,3 +42,14 @@ def test_allowlisted_numbers_and_code_are_exempt(tmp_path: Path) -> None:
             "```\nklaus eval   # 53 tasks, 25%\n```\n"
             "Set `KLAUS_BUDGET_MAX_USD=0.25` to cap a run.\n")
     assert errors(tmp_path, text) == []
+
+
+def test_digits_in_a_linked_file_name_are_not_metrics(tmp_path: Path) -> None:
+    line = "| final | 80.0% | [2026-12-14-mock-demo-phase6-after.json](results/baseline-live.json) |\n"
+    assert errors(tmp_path, line) == []
+
+
+def test_both_sides_of_a_ratio_are_checked(tmp_path: Path) -> None:
+    ok = "50/50 goals ok at 9.7 tasks/s ([run](results/loadtest-2026-12-14.json)).\n"
+    assert errors(tmp_path, ok) == []
+    assert len(errors(tmp_path, ok.replace("50/50", "50/51"))) == 1

@@ -26,7 +26,7 @@ README = ROOT / "README.md"
 BASELINE = {"mock": "results/baseline-mock.json", "live": "results/baseline-live.json"}
 FINAL = {
     "mock": "results/2026-12-14-mock-demo-phase6-after.json",
-    "live": "results/2026-12-14-all-openai-phase6-after.json",
+    "live": "results/2026-12-15-all-openai-phase6-after.json",
 }
 LOADTEST = "results/loadtest-2026-12-14.json"
 MEMORY = "results/memory-2026-12-14.json"

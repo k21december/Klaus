@@ -331,3 +331,52 @@ For each query there is one fact that answers it. recall@k is the fraction of qu
 
 5. **What is recall@5 and what did you get?**
    recall@5 is the share of queries whose answering fact is in the top 5 results. On 56 facts and 36 paraphrased queries, text-embedding-3-small got 1.000 at both @1 and @5. The hash embedder got 0.778 @1 and 0.889 @5, and its misses are synonyms (`results/memory-2026-12-14.json`, `scripts/memory_eval.py`).
+
+## Phase 6: pilot readiness and write-up (roadmap 8 and 9, 2026-12-14)
+
+### What changed
+
+- **Workspace config per Discord server.** `TaskHistory.workspace_config` / `set_workspace_config` (`klaus/core/history.py:270`, `:278`) store one JSON config per guild: workspace owner, extra member allowlist, planner model and budgets. `load_workspace` (`klaus/core/policy.py:119`) falls back to the built-in default, so a server that never ran setup behaves exactly as before.
+- **`/klaus setup`.** A slash command (`klaus/discord_bot/bot.py:456`) that only the Klaus operator or the workspace owner it named can run (`can_configure`, `bot.py:388`). `setup_workspace` (`bot.py:395`) changes only the options given, validates through `Workspace.from_config` before storing, and replies ephemerally with what is enabled. `tests/test_setup_command.py` drives it with a fake `discord.Interaction`.
+- **Custom tools.** `klaus/workers/template_worker.py` is a copyable worker with a JSON Schema and a scope per action. `KLAUS_EXTRA_WORKERS` lists files or modules; `load_extra_workers` (`klaus/core/registry.py:321`) imports each and registers its `worker`, and a broken file shows up as `unavailable` rather than crashing startup. `klaus eval --suite custom` runs task files under `evals/custom/`.
+- **Docs that are tests.** `docs/setup.md` and `docs/custom-tool.md` mark every command block `title=step` (and file blocks `file=`). `scripts/doc_steps.py` extracts them in order; `scripts/fresh_clone_test.sh` clones HEAD into a temp dir and runs them under `env -i` with no keys, then checks the custom tool's output and its eval task. `tests/test_doc_steps.py` pins the extracted list, so editing the doc without the script (or the reverse) fails `make check`.
+- **Write-up.** README.md rewritten around what Klaus is, the final architecture, generated results tables, design decisions and limitations; DESIGN.md (long form); RESUME_NOTES.md; ARCHITECTURE.md updated to the final state; docs/demo.md (demo script and a 3-minute recording outline).
+- **Numbers can't drift.** `scripts/render_results.py` writes the README tables from the JSON between `<!-- results:NAME -->` markers and records every value it computes. `scripts/check_numbers.py` finds every metric on each README / RESUME_NOTES line (percent, $, ms/s, tokens, tasks/s, counts, recall) and fails unless the line links an existing file under `results/` that holds the number, or render_results computed it from linked files. Both run in `make check`.
+
+### Why
+
+A pilot team needs two things on day one: a way to say "this server, these people, this budget" without editing env vars, and a way to add their own tool without reading the agent. Workspace config reuses the phase 5 `workspaces` table and policy code; setup is a thin command over it. Custom tools reuse the Worker ABC and the registry; the only new mechanism is one env var.
+
+The write-up is what a reader checks numbers against, so the numbers had to be mechanically tied to results files. A hand-typed table goes stale the first time an eval is rerun.
+
+### Trade-offs
+
+- The workspace owner can change the server's config but never gets host tools; those stay with `DISCORD_OWNER_ID`. Simpler to reason about, but a team lead can't give themselves the Notion tool.
+- `KLAUS_EXTRA_WORKERS` imports arbitrary Python into the Klaus process. That's the operator's own code, the same trust as editing `klaus/workers/`. A tool from someone else should run as a remote or MCP worker instead.
+- The fresh-clone test runs on the build machine, with Python already installed and network to PyPI. It proves the docs are complete and ordered, not that a new VM has the right system packages.
+- check_numbers matches a shown value against any number in the linked file, within the shown rounding. It can't tell that 75.0% came from the right field. It stops unlinked and made-up numbers, not every mislabelled one.
+
+### Interview questions
+
+1. **How do you know the docs work?**
+   The fresh-clone test runs exactly the commands the docs mark, in order, from a new clone with an empty environment (`scripts/fresh_clone_test.sh`, extraction in `scripts/doc_steps.py:29`). It passed in 21 s against a 900 s limit (`results/fresh-clone-2026-12-14.json`). `tests/test_doc_steps.py:27` fails if the doc and the extracted steps drift.
+
+2. **What stops a random server member from running `/klaus setup` and giving everyone the email tool?**
+   `can_configure` (`klaus/discord_bot/bot.py:388`) allows only `DISCORD_OWNER_ID` or the owner the workspace names, and `setup_workspace` raises `PermissionError` before storing anything (`bot.py:417`). Even an allowed config can't grant host tools or `money` to members: `tool_allowed` enforces that whatever the config says (`klaus/core/policy.py:125`). `tests/test_setup_command.py:65` checks the refusal stores nothing.
+
+3. **What happens on a server that never ran setup?**
+   `load_workspace` returns the default workspace (`klaus/core/policy.py:119`), which is the pre-phase-6 behaviour. `tests/test_setup_command.py:58` checks that running setup with no options doesn't change what is enabled.
+
+4. **How do you keep README numbers honest?**
+   Tables are generated from results JSON (`scripts/render_results.py`), and `scripts/check_numbers.py` fails `make check` if any metric line lacks a link to an existing results file holding that number. `tests/test_check_numbers.py:19` shows an unlinked percentage failing.
+
+5. **Why load custom tools by env var instead of a plugin system?**
+   One env var and the existing `Worker` ABC cover the use case: the registry imports the file and treats the worker like a built-in (`klaus/core/registry.py:321`). Entry points or a plugin registry would add packaging steps to a 15-minute task and solve a distribution problem a pilot team doesn't have.
+
+### Measured
+
+Phase 6 changes no loop or planner code, so its job was to not regress. Live x2: 87.1% (phase 5 after) -> 87.9% over 116 task runs, at $0.089482 total (`results/2026-12-15-all-openai-phase6-after.json`). Mock: 24.5% -> 24.5%, per group identical (`results/2026-12-14-mock-demo-phase6-after.json`). Fresh clone to custom tool: 21 s, limit 900 s (`results/fresh-clone-2026-12-14.json`). Baseline vs final for the write-up: live 80.0% -> 87.9% overall, 86.7% on the baseline's own task ids; tool-error rate 29.5% -> 22.5%; input tokens per task run 3175 -> 7682, so tokens went *up*, and RESUME_NOTES.md says so instead of claiming a cut. Rows and notes: `results/history.md`, phase 6.
+
+## How to explain Klaus in 2 minutes
+
+Klaus is an agent harness I grew out of my own Discord assistant. A goal goes to a planner, gpt-4o-mini or an offline rule set, which returns typed tool calls. Before each call runs, the agent checks a policy in code: who is asking, what scope the action has (read, write, external, money), and whether the owner has to approve it. The model's plan is never trusted to enforce anything. Every tool, whether it runs in-process, in another process over HTTP, behind an MCP server, through a Redis queue or in a Docker sandbox, implements the same five-method Worker interface, so the loop never changes when a tool moves. Every run is an OpenTelemetry trace with tokens and cost per model call, and the console replays it. The part I'd stress most is measurement. There's a task suite with scripted mock tools, and every change ran before and after, mock and live, logged in `results/history.md`. Changes that hurt were reverted or kept off by default: compact schemas, model routing, a memory prompt that broke a refusal. Live success went from 80.0% to 87.9% on gpt-4o-mini. Injection resistance was already 100% and stayed there. Tokens per task went up, not down, and I say that plainly. A script checks that every number in the README links to the results file it came from.

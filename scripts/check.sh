@@ -37,6 +37,8 @@ no_secrets() { ! git grep -nE '(sk-[A-Za-z0-9]{20,}|xox[bp]-|discord(app)?\.com/
 run "ruff"             "$PY" -m ruff check klaus tests scripts evals
 run "pytest"           "$PY" -m pytest -q
 run "eval gate"        "$PY" scripts/eval_gate.py
+run "results tables"   "$PY" scripts/render_results.py --check
+run "numbers linked"   "$PY" scripts/check_numbers.py
 run "web build"        web_build
 run "smoke"            "$PY" scripts/smoke.py
 run "smoke --public"   "$PY" scripts/smoke.py --public

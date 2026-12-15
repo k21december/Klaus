@@ -31,6 +31,7 @@ FILES = ("README.md", "RESUME_NOTES.md")
 LINK = re.compile(r"\]\(((?:\.\./)?results/[^)#\s]+)\)")
 # Removed before looking for metrics: the explicit allowlist of non-metric numbers.
 STRIP = [
+    r"\[[^\]]*\.(?:json|md|png|txt)(?=\])",  # link text that is a file name
     r"\]\([^)]*\)",                    # link targets (file names hold dates)
     r"`[^`]*`",                        # inline code: commands, flags, config values
     r"<!--.*?-->",                     # render markers
@@ -104,8 +105,9 @@ def metrics_in(line: str) -> list[tuple[str, str]]:
                 continue
             taken.append(m.span(1))
             found.append((m.group(1), unit))
-            if unit == "" and "/" in m.group(0):  # "50/50 goals": both numbers
-                found.append((m.group(0).split("/")[1].split()[0], ""))
+            of = re.match(rf"{NUM}/({NUM})", m.group(0))  # "50/50 goals": both numbers
+            if of:
+                found.append((of.group(1), ""))
     if line.lstrip().startswith("|") or RECALL_LINE.search(line):
         for m in re.finditer(NUM, text):
             if not any(a <= m.start() < b for a, b in taken):
