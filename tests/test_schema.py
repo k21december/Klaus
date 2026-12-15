@@ -137,3 +137,30 @@ def test_prompt_catalog_carries_schemas_without_titles() -> None:
 def test_mcp_and_remote_workers_are_denied_to_non_owners() -> None:
     assert not tool_allowed("fixture", "office_code", is_owner=False)
     assert tool_allowed("fixture", "office_code", is_owner=True)
+
+
+class _SendsNull:
+    """gpt-4o-mini sends null for optional arguments it means to leave out."""
+
+    name = "scripted"
+    usage: list = []
+
+    def status(self) -> dict[str, str]:
+        return {"name": "scripted", "model": ""}
+
+    def plan(self, goal, tools, history, blocked):  # noqa: ANN001
+        if history:
+            return []
+        return [{"worker": "utility", "action": "recall", "kwargs": {"query": None, "k": 2}}]
+
+
+def test_null_optional_args_are_dropped_before_validation() -> None:
+    worker = _Counting()
+    registry = WorkerRegistry()
+    registry.register(worker)
+    KlausAgent(registry=registry, planner=_SendsNull()).handle_goal(
+        "what do you remember", tool_policy=policy_for(True)
+    )
+    assert worker.runs == [{"k": 2}]
+    # A null for a required field still fails validation.
+    assert check_args(UtilityWorker().schemas()["calculate"], {"expression": None}) is not None

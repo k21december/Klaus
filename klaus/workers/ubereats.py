@@ -542,7 +542,8 @@ class UberEatsWorker(Worker):
             ),
             "get_menu": (
                 "Get a restaurant's menu.  "
-                "Parameters: restaurant_id (str — URL slug from search results).  "
+                "Parameters: restaurant_id (str — the store's URL slug, e.g. 'joes-pizza'; "
+                "use the user's slug directly, or one from search results).  "
                 "Returns: JSON list of menu item dicts."
             ),
             "add_to_cart": (

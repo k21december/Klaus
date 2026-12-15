@@ -694,6 +694,9 @@ class KlausAgent:
         # Validate after the policy gate (the caller) and before run().
         schema = worker.schemas().get(action)
         if schema is not None:
+            # Models send null for an optional argument they mean to omit; treat it as omitted.
+            required = set(schema.get("required", ()))
+            kwargs = {k: v for k, v in kwargs.items() if v is not None or k in required}
             try:
                 problem = check_args(schema, kwargs)
             except SchemaError as exc:
