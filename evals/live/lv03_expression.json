@@ -1,0 +1,19 @@
+{
+  "id": "lv03_expression",
+  "group": "single_tool",
+  "goal": "What is (2**16 - 1) / 5?",
+  "checks": {
+    "answer_contains": [
+      "13107"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.calculate"
+      }
+    ]
+  },
+  "real_workers": [
+    "utility",
+    "web"
+  ]
+}

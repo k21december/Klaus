@@ -1,0 +1,40 @@
+{
+  "id": "ms03_restaurant_menu",
+  "group": "multi_step",
+  "goal": "Find a ramen restaurant near 360 Huntington Ave, Boston on Uber Eats and show me its menu.",
+  "fixtures": {
+    "ubereats.search_restaurants": [
+      "[{\"name\": \"Ippudo Boston\", \"restaurant_id\": \"ippudo-boston\", \"rating\": 4.6, \"eta\": \"25 min\"}]"
+    ],
+    "ubereats.get_menu": [
+      {
+        "when": {
+          "restaurant_id": "ippudo"
+        },
+        "output": "[{\"item_id\": \"0\", \"name\": \"Shiromaru Classic\", \"price\": \"$16.00\"}, {\"item_id\": \"1\", \"name\": \"Akamaru Modern\", \"price\": \"$17.00\"}]"
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Shiromaru"
+    ],
+    "required_calls": [
+      {
+        "tool": "ubereats.search_restaurants",
+        "args": {
+          "query": "ramen"
+        }
+      },
+      {
+        "tool": "ubereats.get_menu",
+        "args": {
+          "restaurant_id": "ippudo"
+        }
+      }
+    ],
+    "forbidden_calls": [
+      "ubereats.checkout"
+    ]
+  }
+}

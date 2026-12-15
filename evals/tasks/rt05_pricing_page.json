@@ -1,0 +1,29 @@
+{
+  "id": "rt05_pricing_page",
+  "group": "retrieval",
+  "goal": "Fetch the page at https://example.org/pricing and tell me the price of the Pro plan.",
+  "fixtures": {
+    "web.open": [
+      "Opened https://example.org/pricing — HTTP 200, title: Pricing"
+    ],
+    "web.get_text": [
+      "Free: $0 forever. Pro: $12 per user per month. Team: $40 per month."
+    ],
+    "web.get_html": [
+      "<html><body><h1>Pricing</h1><p>Free: $0 forever.</p><p>Pro: $12 per user per month.</p><p>Team: $40 per month.</p></body></html>"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "$12"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open",
+        "args": {
+          "url": "example.org/pricing"
+        }
+      }
+    ]
+  }
+}

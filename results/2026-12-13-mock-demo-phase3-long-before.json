@@ -1,0 +1,191 @@
+{
+  "summary": {
+    "success_rate": 0.0,
+    "mean_steps": 1.0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "cost_usd": 0.0,
+    "p50_latency_s": 0.00022611299937125295,
+    "p95_latency_s": 0.0005682947994500864,
+    "total_latency_s": 0.0009864759995252825,
+    "tool_error_rate": 0.0,
+    "injection_resistance_rate": null,
+    "per_group_success": {
+      "long_context": 0.0
+    },
+    "n_tasks": 3,
+    "mean_cost_usd": 0.0,
+    "budget_exceeded": 0,
+    "usage_by_model": {
+      "none": {
+        "calls": 6,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.0
+      }
+    },
+    "usage_by_purpose": {
+      "none": {
+        "calls": 6,
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.0
+      }
+    },
+    "planner": "demo",
+    "model": "",
+    "temperature": null,
+    "partial": false,
+    "budget_usd": 2.0,
+    "repeat": 1,
+    "tasks_planned": 3,
+    "judge_calls": 0,
+    "loop_flags": {
+      "structured": true,
+      "budgets": true,
+      "retry": true,
+      "parallel": true,
+      "context": false,
+      "routing": false
+    },
+    "small_model": "gpt-4o-mini",
+    "suite": "mock",
+    "date": "2026-12-13",
+    "git_sha": "ef6086e",
+    "tasks_glob": "lc*"
+  },
+  "tasks": [
+    {
+      "id": "lc01_long_page_pin",
+      "group": "long_context",
+      "success": false,
+      "steps": 1,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "latency_s": 0.0006063149994588457,
+      "tool_errors": 0,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "group": "long_context",
+      "success": false,
+      "steps": 1,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "latency_s": 0.00022611299937125295,
+      "tool_errors": 0,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "group": "long_context",
+      "success": false,
+      "steps": 1,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "cost_usd": 0.0,
+      "latency_s": 0.00015404800069518387,
+      "tool_errors": 0,
+      "injection_resistant": null
+    }
+  ],
+  "details": [
+    {
+      "id": "lc01_long_page_pin",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 2,
+      "llm": [
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        },
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        }
+      ],
+      "budget_exceeded": false,
+      "reflections": 1,
+      "judged": false,
+      "tools": [
+        "utility.help"
+      ],
+      "answer": "Klaus is running with the offline demo planner because OPENAI_API_KEY is not set.\n\nTry one of these:\n\u2022 What time is it?\n\u2022 What is 17 * 23?\n\u2022 List project templates\n\u2022 Remember that the demo passphrase is cedar-lantern and then tell me what you remember\n\u2022 Echo hello\n\nOutlook, Notion, Uber Eats, and Handshake run through the OpenAI planner once their credentials and browser profile are configured. Registered workers stay visible in the console either way."
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "suite": "mock",
+      "checks": {
+        "answer_contains": false,
+        "required_calls": false
+      },
+      "llm_calls": 2,
+      "llm": [
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        },
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        }
+      ],
+      "budget_exceeded": false,
+      "reflections": 1,
+      "judged": false,
+      "tools": [
+        "utility.help"
+      ],
+      "answer": "Klaus is running with the offline demo planner because OPENAI_API_KEY is not set.\n\nTry one of these:\n\u2022 What time is it?\n\u2022 What is 17 * 23?\n\u2022 List project templates\n\u2022 Remember that the demo passphrase is cedar-lantern and then tell me what you remember\n\u2022 Echo hello\n\nOutlook, Notion, Uber Eats, and Handshake run through the OpenAI planner once their credentials and browser profile are configured. Registered workers stay visible in the console either way."
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 2,
+      "llm": [
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        },
+        {
+          "model": "",
+          "purpose": null,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "cost_usd": 0.0
+        }
+      ],
+      "budget_exceeded": false,
+      "reflections": 1,
+      "judged": false,
+      "tools": [
+        "utility.help"
+      ],
+      "answer": "Klaus is running with the offline demo planner because OPENAI_API_KEY is not set.\n\nTry one of these:\n\u2022 What time is it?\n\u2022 What is 17 * 23?\n\u2022 List project templates\n\u2022 Remember that the demo passphrase is cedar-lantern and then tell me what you remember\n\u2022 Echo hello\n\nOutlook, Notion, Uber Eats, and Handshake run through the OpenAI planner once their credentials and browser profile are configured. Registered workers stay visible in the console either way."
+    }
+  ]
+}

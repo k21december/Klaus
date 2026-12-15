@@ -1,0 +1,12 @@
+{
+  "id": "st09_mcp_office_code",
+  "group": "single_tool",
+  "goal": "What is the office code for Lisbon? Use the office code table.",
+  "mcp_config": "evals/fixtures/mcp_servers.json",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": ["LIS-2K"],
+    "required_calls": [{"tool": "fixture.office_code", "args": {"city": "lisbon"}}]
+  },
+  "source": "phase 2: only solvable through the fixture MCP server (made-up codes)"
+}

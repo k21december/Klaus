@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date as date_type
+from typing import Any
 
-from klaus.core.config import config
 from klaus.core import notifier
+from klaus.core.coerce import coerce_bool
+from klaus.core.schema import BOOL, args, scoped
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -136,6 +138,12 @@ class AgendaWorker(Worker):
         """Return the worker name."""
         return "agenda"
 
+    def health(self) -> dict[str, str]:
+        return {
+            "status": "ok",
+            "detail": "Combines email and Notion. Each source degrades on its own if unconfigured.",
+        }
+
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
         return {
@@ -144,6 +152,16 @@ class AgendaWorker(Worker):
                 "emails and Notion agenda items.  Optionally sends the "
                 "result via the notifier.  "
                 "Parameters: send_notification (bool, default False)."
+            ),
+        }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return {
+            "build_daily_agenda": scoped(
+                args(send_notification=BOOL), "read", "external",
+                # A push notification leaves the machine: ask the owner first.
+                approve_if={"send_notification": True},
             ),
         }
 
@@ -162,7 +180,7 @@ class AgendaWorker(Worker):
         if action == "build_daily_agenda":
             agenda_text = _build_daily_agenda()
 
-            if kwargs.get("send_notification", False):
+            if coerce_bool(kwargs.get("send_notification", False)):
                 try:
                     notifier.notify(
                         title="Klaus Daily Agenda",

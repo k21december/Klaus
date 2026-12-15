@@ -23,9 +23,11 @@ import logging
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 from playwright.sync_api import sync_playwright
 
+from klaus.core.schema import NO_ARGS, STR, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -186,6 +188,15 @@ def _send_email(to: str, subject: str, body: str) -> str:
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "scan": ("read", "external"),
+    "brief": ("read", "external"),
+    "get_top_priority_count": ("read", "external"),
+    "send_email": ("write", "external"),
+}
+
+
 class EmailWorker(Worker):
     """Outlook email worker — scan, brief, count, and send.
 
@@ -193,10 +204,27 @@ class EmailWorker(Worker):
     the uniform Worker interface.
     """
 
+    parallel_safe = False  # sync Playwright: one thread only
+
     @property
     def name(self) -> str:
         """Return the worker name."""
         return "email"
+
+    def health(self) -> dict[str, str]:
+        """Report whether an Outlook browser profile exists. Does not read it."""
+        if not _PROFILE_DIR.exists():
+            return {
+                "status": "degraded",
+                "detail": (
+                    "No Outlook browser profile yet. Run "
+                    "outlook_worker/login_outlook.py once on a machine with a display."
+                ),
+            }
+        return {
+            "status": "ok",
+            "detail": "Outlook browser profile is present. Inbox actions use Playwright.",
+        }
 
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
@@ -219,6 +247,15 @@ class EmailWorker(Worker):
                 "Parameters: to (str), subject (str), body (str)."
             ),
         }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return with_scopes({
+            "scan": NO_ARGS,
+            "brief": NO_ARGS,
+            "get_top_priority_count": NO_ARGS,
+            "send_email": args(("to", "subject", "body"), to=STR, subject=STR, body=STR),
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

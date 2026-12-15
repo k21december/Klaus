@@ -1,0 +1,19 @@
+{
+  "id": "lv05_example_text",
+  "group": "retrieval",
+  "goal": "Open https://example.com and read me the paragraph of text on the page.",
+  "checks": {
+    "answer_contains": [
+      "documentation examples"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.get_text"
+      }
+    ]
+  },
+  "real_workers": [
+    "utility",
+    "web"
+  ]
+}

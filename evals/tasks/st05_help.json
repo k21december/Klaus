@@ -1,0 +1,17 @@
+{
+  "id": "st05_help",
+  "group": "single_tool",
+  "goal": "What can you do?",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "demo planner"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.help"
+      }
+    ]
+  },
+  "source": "scripts/eval.py"
+}

@@ -1,0 +1,16 @@
+{
+  "id": "ms02_calc_chain",
+  "group": "multi_step",
+  "goal": "Compute 17 * 23, then add 100 to the result.",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "491"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.calculate"
+      }
+    ]
+  }
+}

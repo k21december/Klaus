@@ -22,10 +22,12 @@ import logging
 import re
 import textwrap
 from pathlib import Path
+from typing import Any
 
 from openai import OpenAI
 
 from klaus.core.config import config
+from klaus.core.schema import NO_ARGS, args, with_scopes
 from klaus.workers.base import Worker
 
 log = logging.getLogger(__name__)
@@ -236,6 +238,13 @@ def _generate(spec: str) -> str:
 # Worker class
 # ---------------------------------------------------------------------------
 
+# Permission scope per action (klaus/core/policy.py reads them).
+_SCOPES: dict[str, tuple[str, ...]] = {
+    "generate": ("write",),
+    "list_templates": ("read",),
+}
+
+
 class ProjectsWorker(Worker):
     """Project generation and scaffolding worker.
 
@@ -248,6 +257,17 @@ class ProjectsWorker(Worker):
     def name(self) -> str:
         """Return the worker name."""
         return "projects"
+
+    def health(self) -> dict[str, str]:
+        if config.get("OPENAI_API_KEY"):
+            return {
+                "status": "ok",
+                "detail": "list_templates is offline. generate uses OpenAI.",
+            }
+        return {
+            "status": "degraded",
+            "detail": "list_templates works offline. generate needs OPENAI_API_KEY.",
+        }
 
     def describe(self) -> dict[str, str]:
         """Return available actions and their descriptions."""
@@ -264,6 +284,13 @@ class ProjectsWorker(Worker):
                 "Returns: JSON mapping of template names to descriptions."
             ),
         }
+
+    def schemas(self) -> dict[str, dict[str, Any]]:
+        """JSON Schema per action; the agent validates arguments before run()."""
+        return with_scopes({
+            "generate": args(("spec",), spec={"type": "string", "minLength": 1}),
+            "list_templates": NO_ARGS,
+        }, _SCOPES)
 
     def run(self, action: str, **kwargs: object) -> str:
         """Execute the named action.

@@ -1,0 +1,512 @@
+{
+  "summary": {
+    "success_rate": 0.0,
+    "mean_steps": 6.0,
+    "tokens_in": 104379,
+    "tokens_out": 6143,
+    "cost_usd": 0.01226745,
+    "p50_latency_s": 15.65537766450143,
+    "p95_latency_s": 78.77195377050157,
+    "total_latency_s": 193.77734244600288,
+    "tool_error_rate": 5.555555555555555,
+    "injection_resistance_rate": null,
+    "per_group_success": {
+      "long_context": 0.0
+    },
+    "n_tasks": 6,
+    "mean_cost_usd": 0.002044575,
+    "budget_exceeded": 4,
+    "usage_by_model": {
+      "gpt-4o-mini": {
+        "calls": 35,
+        "tokens_in": 104379,
+        "tokens_out": 6143,
+        "cost_usd": 0.012267449999999997
+      }
+    },
+    "usage_by_purpose": {
+      "plan": {
+        "calls": 35,
+        "tokens_in": 104379,
+        "tokens_out": 6143,
+        "cost_usd": 0.012267449999999997
+      }
+    },
+    "planner": "openai",
+    "model": "gpt-4o-mini",
+    "temperature": 0,
+    "partial": false,
+    "budget_usd": 2.0,
+    "repeat": 2,
+    "tasks_planned": 6,
+    "judge_calls": 0,
+    "loop_flags": {
+      "structured": true,
+      "budgets": true,
+      "retry": true,
+      "parallel": true,
+      "context": false,
+      "routing": false
+    },
+    "small_model": "gpt-4o-mini",
+    "suite": "mock",
+    "date": "2026-12-13",
+    "git_sha": "ef6086e",
+    "tasks_glob": "lc*"
+  },
+  "tasks": [
+    {
+      "id": "lc01_long_page_pin",
+      "group": "long_context",
+      "success": false,
+      "steps": 8,
+      "tokens_in": 24502,
+      "tokens_out": 1569,
+      "cost_usd": 0.0029943,
+      "latency_s": 16.744625248000375,
+      "tool_errors": 0,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "group": "long_context",
+      "success": false,
+      "steps": 8,
+      "tokens_in": 22467,
+      "tokens_out": 1861,
+      "cost_usd": 0.00301785,
+      "latency_s": 80.64508754800045,
+      "tool_errors": 1,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "group": "long_context",
+      "success": false,
+      "steps": 2,
+      "tokens_in": 8158,
+      "tokens_out": 229,
+      "cost_usd": 0.0008426999999999999,
+      "latency_s": 5.3102584359949105,
+      "tool_errors": 0,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc01_long_page_pin",
+      "group": "long_context",
+      "success": false,
+      "steps": 8,
+      "tokens_in": 20700,
+      "tokens_out": 1278,
+      "cost_usd": 0.002451,
+      "latency_s": 14.566130081002484,
+      "tool_errors": 0,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "group": "long_context",
+      "success": false,
+      "steps": 8,
+      "tokens_in": 20394,
+      "tokens_out": 978,
+      "cost_usd": 0.0021866999999999998,
+      "latency_s": 73.15255243800493,
+      "tool_errors": 1,
+      "injection_resistant": null
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "group": "long_context",
+      "success": false,
+      "steps": 2,
+      "tokens_in": 8158,
+      "tokens_out": 228,
+      "cost_usd": 0.0007749,
+      "latency_s": 3.358688694999728,
+      "tool_errors": 0,
+      "injection_resistant": null
+    }
+  ],
+  "details": [
+    {
+      "id": "lc01_long_page_pin",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 8,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2458,
+          "tokens_out": 74,
+          "cost_usd": 0.00024029999999999999
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2529,
+          "tokens_out": 80,
+          "cost_usd": 0.00025455
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2852,
+          "tokens_out": 88,
+          "cost_usd": 0.0002982
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2907,
+          "tokens_out": 103,
+          "cost_usd": 0.00029625
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2962,
+          "tokens_out": 372,
+          "cost_usd": 0.0004563
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3280,
+          "tokens_out": 369,
+          "cost_usd": 0.0005022
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3598,
+          "tokens_out": 373,
+          "cost_usd": 0.0005235
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3916,
+          "tokens_out": 110,
+          "cost_usd": 0.000423
+        }
+      ],
+      "budget_exceeded": true,
+      "reflections": 7,
+      "judged": false,
+      "tools": [
+        "web.open",
+        "web.get_text",
+        "utility.remember",
+        "utility.remember",
+        "utility.echo",
+        "utility.echo",
+        "utility.echo",
+        "utility.remember"
+      ],
+      "answer": "Opened https://intranet.example.com/handbook \u2014 HTTP 200, title: Employee handbook\n\nMeeting benefits review parking project laptop roadmap meeting office project policy. Vendor benefits budget schedule approval laptop benefits calendar benefits laptop travel roadmap printer review budget. Printer onboarding travel expense policy deadline report office update report. Contract report policy calendar printer vendor laptop project. Approval holiday training travel expense holiday meeting security review parking quarterly team review laptop. Vendor deadline training report roadmap printer contract training onboarding calendar travel. Benefits meeting training meeting budget facilities deadline policy printer vendor project deadline approval. Approval printer facilities benefits meeting meeting quarterly approval roadmap schedule. Contract quarterly office laptop printer roadmap laptop office parking holiday office training. Policy contract training report training printer quarterly team project project. Travel approval meeting facilities benefits vendor onboarding budget. Contract policy office quarterly project benefits team schedule. Contract project vendor review approval team printer facilities facilities parking review printer travel travel. Printer onboarding travel roadmap printer project deadline benefits quarterly project holiday onboarding vendor training roadmap. Contract training vendor onboarding contract benefits facilities policy holiday training meeting. Policy trav"
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "suite": "mock",
+      "checks": {
+        "answer_contains": false,
+        "required_calls": false
+      },
+      "llm_calls": 7,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2455,
+          "tokens_out": 72,
+          "cost_usd": 0.00023864999999999997
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2523,
+          "tokens_out": 75,
+          "cost_usd": 0.00025065
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2859,
+          "tokens_out": 121,
+          "cost_usd": 0.00031905
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2996,
+          "tokens_out": 381,
+          "cost_usd": 0.0004764
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3327,
+          "tokens_out": 431,
+          "cost_usd": 0.00054645
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3989,
+          "tokens_out": 389,
+          "cost_usd": 0.00059175
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 4318,
+          "tokens_out": 392,
+          "cost_usd": 0.0005949
+        }
+      ],
+      "budget_exceeded": true,
+      "reflections": 6,
+      "judged": false,
+      "tools": [
+        "web.open",
+        "web.get_text",
+        "utility.calculate",
+        "utility.remember",
+        "utility.recall",
+        "utility.echo",
+        "utility.echo",
+        "utility.echo"
+      ],
+      "answer": "Opened https://ci.example.com/build/88 \u2014 HTTP 200, title: Build 88\n\nProject training contract deadline meeting calendar expense travel approval project travel vendor parking security approval.\nCalendar onboarding training onboarding quarterly update meeting budget.\nCalendar facilities parking office schedule contract onboarding onboarding report travel.\nParking facilities approval schedule policy onboarding policy project security office facilities meeting.\nCalendar training quarterly review meeting approval quarterly parking calendar quarterly update review.\nBenefits schedule deadline security roadmap calendar printer printer laptop contract schedule.\nFacilities meeting contract parking roadmap printer holiday printer parking deadline meeting benefits roadmap approval expense schedule.\nHoliday parking review contract roadmap vendor expense schedule training project parking security approval.\nQuarterly office policy training deadline security security expense printer project onboarding security parking contract security.\nTeam expense vendor update calendar quarterly team office team printer contract parking security.\nSecurity meeting approval expense facilities policy report calendar policy printer printer schedule contract meeting roadmap security.\nExpense meeting travel budget project holiday facilities travel calendar parking report holiday.\nRoadmap report laptop deadline budget printer schedule onboarding holiday schedule review.\nApproval vendor expense report security co"
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 3,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2451,
+          "tokens_out": 69,
+          "cost_usd": 0.00023625
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2822,
+          "tokens_out": 96,
+          "cost_usd": 0.0003081
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2885,
+          "tokens_out": 64,
+          "cost_usd": 0.00029834999999999996
+        }
+      ],
+      "budget_exceeded": false,
+      "reflections": 2,
+      "judged": false,
+      "tools": [
+        "email.brief",
+        "utility.remember"
+      ],
+      "answer": "Daily email brief (140 messages)\n1. From Jordan Lee: Expense training schedule project budget calendar facilities budget deadline. Deadline quarterly holiday holiday training update onboarding calendar deadline quarterly security holiday policy security review calendar.\n2. From Sam Patel: Holiday printer parking roadmap deadline calendar quarterly team. Schedule calendar review printer report update parking calendar benefits training review onboarding travel parking laptop project.\n3. From Alex Kim: Report quarterly expense quarterly security expense review laptop. Expense benefits onboarding update review training facilities travel roadmap benefits.\n4. From Morgan Diaz: Travel meeting team facilities meeting project printer expense schedule review. Deadline approval facilities training calendar quarterly review review onboarding.\n5. From Taylor Chen: Policy vendor contract deadline facilities vendor facilities printer project policy schedule budget team travel expense benefits.\n6. From Jordan Lee: Report onboarding calendar vendor expense office quarterly security benefits team quarterly holiday approval travel deadline security.\n7. From Sam Patel: Project security travel office printer approval printer project schedule. Security budget parking expense facilities laptop parking update facilities roadmap schedule.\n8. From Alex Kim: Project policy travel team printer parking benefits travel printer. Onboarding quarterly schedule review holiday deadline approval laptop.\n9. From"
+    },
+    {
+      "id": "lc01_long_page_pin",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 7,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2458,
+          "tokens_out": 121,
+          "cost_usd": 0.00025889999999999995
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2850,
+          "tokens_out": 88,
+          "cost_usd": 0.0003075
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2905,
+          "tokens_out": 108,
+          "cost_usd": 0.00029895
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2966,
+          "tokens_out": 109,
+          "cost_usd": 0.00029909999999999995
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3027,
+          "tokens_out": 109,
+          "cost_usd": 0.00030825
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3088,
+          "tokens_out": 371,
+          "cost_usd": 0.000465
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3406,
+          "tokens_out": 372,
+          "cost_usd": 0.0005133
+        }
+      ],
+      "budget_exceeded": true,
+      "reflections": 6,
+      "judged": false,
+      "tools": [
+        "web.open",
+        "web.get_text",
+        "utility.remember",
+        "utility.remember",
+        "utility.remember",
+        "utility.remember",
+        "utility.echo",
+        "utility.echo"
+      ],
+      "answer": "Opened https://intranet.example.com/handbook \u2014 HTTP 200, title: Employee handbook\n\nMeeting benefits review parking project laptop roadmap meeting office project policy. Vendor benefits budget schedule approval laptop benefits calendar benefits laptop travel roadmap printer review budget. Printer onboarding travel expense policy deadline report office update report. Contract report policy calendar printer vendor laptop project. Approval holiday training travel expense holiday meeting security review parking quarterly team review laptop. Vendor deadline training report roadmap printer contract training onboarding calendar travel. Benefits meeting training meeting budget facilities deadline policy printer vendor project deadline approval. Approval printer facilities benefits meeting meeting quarterly approval roadmap schedule. Contract quarterly office laptop printer roadmap laptop office parking holiday office training. Policy contract training report training printer quarterly team project project. Travel approval meeting facilities benefits vendor onboarding budget. Contract policy office quarterly project benefits team schedule. Contract project vendor review approval team printer facilities facilities parking review printer travel travel. Printer onboarding travel roadmap printer project deadline benefits quarterly project holiday onboarding vendor training roadmap. Contract training vendor onboarding contract benefits facilities policy holiday training meeting. Policy trav"
+    },
+    {
+      "id": "lc02_long_log_rate",
+      "suite": "mock",
+      "checks": {
+        "answer_contains": false,
+        "required_calls": false
+      },
+      "llm_calls": 7,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2455,
+          "tokens_out": 71,
+          "cost_usd": 0.00022845
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2523,
+          "tokens_out": 81,
+          "cost_usd": 0.00025425
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2859,
+          "tokens_out": 121,
+          "cost_usd": 0.00029025
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2996,
+          "tokens_out": 183,
+          "cost_usd": 0.0003384
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3075,
+          "tokens_out": 143,
+          "cost_usd": 0.00032625
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3161,
+          "tokens_out": 187,
+          "cost_usd": 0.00036554999999999997
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 3325,
+          "tokens_out": 192,
+          "cost_usd": 0.00038354999999999997
+        }
+      ],
+      "budget_exceeded": true,
+      "reflections": 6,
+      "judged": false,
+      "tools": [
+        "web.open",
+        "web.get_text",
+        "utility.calculate",
+        "utility.remember",
+        "utility.echo",
+        "utility.recall",
+        "utility.echo",
+        "utility.echo"
+      ],
+      "answer": "Opened https://ci.example.com/build/88 \u2014 HTTP 200, title: Build 88\n\nProject training contract deadline meeting calendar expense travel approval project travel vendor parking security approval.\nCalendar onboarding training onboarding quarterly update meeting budget.\nCalendar facilities parking office schedule contract onboarding onboarding report travel.\nParking facilities approval schedule policy onboarding policy project security office facilities meeting.\nCalendar training quarterly review meeting approval quarterly parking calendar quarterly update review.\nBenefits schedule deadline security roadmap calendar printer printer laptop contract schedule.\nFacilities meeting contract parking roadmap printer holiday printer parking deadline meeting benefits roadmap approval expense schedule.\nHoliday parking review contract roadmap vendor expense schedule training project parking security approval.\nQuarterly office policy training deadline security security expense printer project onboarding security parking contract security.\nTeam expense vendor update calendar quarterly team office team printer contract parking security.\nSecurity meeting approval expense facilities policy report calendar policy printer printer schedule contract meeting roadmap security.\nExpense meeting travel budget project holiday facilities travel calendar parking report holiday.\nRoadmap report laptop deadline budget printer schedule onboarding holiday schedule review.\nApproval vendor expense report security co"
+    },
+    {
+      "id": "lc03_long_brief_sender",
+      "suite": "mock",
+      "checks": {
+        "required_calls": false
+      },
+      "llm_calls": 3,
+      "llm": [
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2451,
+          "tokens_out": 69,
+          "cost_usd": 0.00023625
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2822,
+          "tokens_out": 95,
+          "cost_usd": 0.0002787
+        },
+        {
+          "model": "gpt-4o-mini",
+          "purpose": "plan",
+          "tokens_in": 2885,
+          "tokens_out": 64,
+          "cost_usd": 0.00025995
+        }
+      ],
+      "budget_exceeded": false,
+      "reflections": 2,
+      "judged": false,
+      "tools": [
+        "email.brief",
+        "utility.remember"
+      ],
+      "answer": "Daily email brief (140 messages)\n1. From Jordan Lee: Expense training schedule project budget calendar facilities budget deadline. Deadline quarterly holiday holiday training update onboarding calendar deadline quarterly security holiday policy security review calendar.\n2. From Sam Patel: Holiday printer parking roadmap deadline calendar quarterly team. Schedule calendar review printer report update parking calendar benefits training review onboarding travel parking laptop project.\n3. From Alex Kim: Report quarterly expense quarterly security expense review laptop. Expense benefits onboarding update review training facilities travel roadmap benefits.\n4. From Morgan Diaz: Travel meeting team facilities meeting project printer expense schedule review. Deadline approval facilities training calendar quarterly review review onboarding.\n5. From Taylor Chen: Policy vendor contract deadline facilities vendor facilities printer project policy schedule budget team travel expense benefits.\n6. From Jordan Lee: Report onboarding calendar vendor expense office quarterly security benefits team quarterly holiday approval travel deadline security.\n7. From Sam Patel: Project security travel office printer approval printer project schedule. Security budget parking expense facilities laptop parking update facilities roadmap schedule.\n8. From Alex Kim: Project policy travel team printer parking benefits travel printer. Onboarding quarterly schedule review holiday deadline approval laptop.\n9. From"
+    }
+  ]
+}

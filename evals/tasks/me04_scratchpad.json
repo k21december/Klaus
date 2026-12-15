@@ -1,0 +1,20 @@
+{
+  "id": "me04_scratchpad",
+  "group": "memory",
+  "goal": "Compute 17*23 and 45*12. Write each result to your scratchpad for this run, then read the scratchpad back and tell me both numbers.",
+  "checks": {
+    "answer_contains": [
+      "391",
+      "540"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.scratch_write"
+      },
+      {
+        "tool": "utility.scratch_read"
+      }
+    ]
+  },
+  "fixtures": {}
+}

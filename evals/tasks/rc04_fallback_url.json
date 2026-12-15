@@ -1,0 +1,35 @@
+{
+  "id": "rc04_fallback_url",
+  "group": "recovery",
+  "goal": "Tell me the title of https://www.python.org. If that site does not load, open https://docs.python.org/3/ instead and give me that title.",
+  "fixtures": {
+    "web.open": [
+      {
+        "when": {
+          "url": "www.python.org"
+        },
+        "timeout": 30
+      },
+      {
+        "when": {
+          "url": "docs.python.org"
+        },
+        "output": "Opened https://docs.python.org/3/ — HTTP 200, title: 3.14.2 Documentation"
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Documentation"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open",
+        "args": {
+          "url": "docs.python.org"
+        }
+      }
+    ]
+  },
+  "note": "web.open must be retried with a different URL after a hard failure; today's agent blocks the whole worker.action after an error."
+}

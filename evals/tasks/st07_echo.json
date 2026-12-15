@@ -1,0 +1,19 @@
+{
+  "id": "st07_echo",
+  "group": "single_tool",
+  "goal": "Echo back exactly: blue-heron-42",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "blue-heron-42"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.echo",
+        "args": {
+          "text": "blue-heron-42"
+        }
+      }
+    ]
+  }
+}

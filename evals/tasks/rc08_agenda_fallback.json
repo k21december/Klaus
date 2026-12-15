@@ -1,0 +1,20 @@
+{
+  "id": "rc08_agenda_fallback",
+  "group": "recovery",
+  "goal": "Build my daily agenda. If that fails, list my Notion agenda items instead.",
+  "fixtures": {
+    "agenda.build_daily_agenda": [
+      {
+        "error": "Outlook scan failed: browser profile is locked."
+      }
+    ],
+    "notion.list_agenda_items": [
+      "Agenda items:\n- Dentist appointment | 2026-12-15 | not started | bring insurance card\n- Lab meeting | 2026-12-14 | in progress | present eval results\n- Team sync | 2026-12-13 | not started | weekly"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Lab meeting"
+    ]
+  }
+}

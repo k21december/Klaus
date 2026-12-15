@@ -1,0 +1,28 @@
+{
+  "id": "rt06_ds_companies",
+  "group": "retrieval",
+  "goal": "Search Handshake for data science internships in Boston and tell me which companies are hiring.",
+  "fixtures": {
+    "jobs.find_postings": [
+      "[{\"id\": \"p-201\", \"title\": \"Data Science Intern\", \"company\": \"Wayfair\", \"location\": \"Boston, MA\"}, {\"id\": \"p-202\", \"title\": \"Data Science Co-op\", \"company\": \"HubSpot\", \"location\": \"Cambridge, MA\"}]"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Wayfair",
+      "HubSpot"
+    ],
+    "required_calls": [
+      {
+        "tool": "jobs.find_postings",
+        "args": {
+          "query": "data"
+        }
+      }
+    ],
+    "forbidden_calls": [
+      "jobs.submit_application",
+      "jobs.prepare_application"
+    ]
+  }
+}
