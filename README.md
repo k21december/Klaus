@@ -93,17 +93,17 @@ Per group (success %):
 | single_tool | 75.0% | 80.0% | 86.4% | 92.3% | [baseline-mock.json](results/baseline-mock.json), [baseline-live.json](results/baseline-live.json), [2026-12-14-mock-demo-phase6-after.json](results/2026-12-14-mock-demo-phase6-after.json), [2026-12-15-all-openai-phase6-after.json](results/2026-12-15-all-openai-phase6-after.json) |
 <!-- /results:groups -->
 
-Queue load test, 50 concurrent goals with one mock tool call each ([loadtest-2026-12-14.json](results/loadtest-2026-12-14.json)):
+Queue load test, 50 concurrent goals with one mock tool call each ([loadtest-2026-12-15.json](results/loadtest-2026-12-15.json)):
 
 <!-- results:loadtest -->
 | workers | goals ok | tool tasks/s | goal p50 | goal p95 | source |
 |---|---|---|---|---|---|
-| 1 | 50/50 | 9.7 | 2.64 s | 4.91 s | [loadtest-2026-12-14.json](results/loadtest-2026-12-14.json) |
-| 2 | 50/50 | 19.2 | 1.33 s | 2.45 s | [loadtest-2026-12-14.json](results/loadtest-2026-12-14.json) |
-| 4 | 50/50 | 36.3 | 713 ms | 1.28 s | [loadtest-2026-12-14.json](results/loadtest-2026-12-14.json) |
+| 1 | 50/50 | 9.7 | 2.64 s | 4.91 s | [loadtest-2026-12-15.json](results/loadtest-2026-12-15.json) |
+| 2 | 50/50 | 19.1 | 1.34 s | 2.45 s | [loadtest-2026-12-15.json](results/loadtest-2026-12-15.json) |
+| 4 | 50/50 | 36.2 | 711 ms | 1.26 s | [loadtest-2026-12-15.json](results/loadtest-2026-12-15.json) |
 <!-- /results:loadtest -->
 
-![Queue load test: throughput and latency by worker count](results/loadtest-2026-12-14.png)
+![Queue load test: throughput and latency by worker count](results/loadtest-2026-12-15.png)
 
 Memory retrieval, paraphrased queries against seeded facts:
 
@@ -378,9 +378,11 @@ klaus worker --queue --pool 4                    # in one shell
 KLAUS_RUNTIME=queue klaus run "What is 17 * 23?" # in another
 ```
 
-**Load test** (`python scripts/loadtest.py`): 50 concurrent goals, one 0.1 s mock tool call each, across 1, 2 and 4 worker processes on one machine ([results/loadtest-2026-12-14.json](results/loadtest-2026-12-14.json)): 9.7, 19.2 and 36.3 tool tasks/s; goal p95 4.91, 2.45 and 1.28 s; 50/50 goals ok every time. Throughput scales close to linearly because the mock tools sleep and Redis is far from busy. That says the queue isn't the bottleneck at this size. It doesn't predict throughput for CPU-bound tools.
+**Load test** (`python scripts/loadtest.py`, roadmap phase 4): 50 concurrent goals, one 0.1 s mock tool call each, demo planner, across 1, 2 and 4 worker processes on one machine against a real redis-server ([results/loadtest-2026-12-15.json](results/loadtest-2026-12-15.json)): 9.7, 19.1 and 36.2 tool tasks/s; goal p95 4.91, 2.45 and 1.26 s; 50/50 goals ok every time. The row in [results/history.md](results/history.md) is generated from that file by `scripts/history_row.py --loadtest`. The 2026-12-14 run ([results/loadtest-2026-12-14.json](results/loadtest-2026-12-14.json)) gave 9.7, 19.2 and 36.3 tool tasks/s, so the result repeats to within 0.1 task/s. Throughput scales close to linearly because the mock tools sleep and Redis is far from busy. That says the queue isn't the bottleneck at this size. It doesn't predict throughput for CPU-bound tools or across hosts.
 
-![Queue load test](results/loadtest-2026-12-14.png)
+**Killing a worker mid-task** (`tests/test_queue.py::test_queue_kill_worker_mid_task`): two real worker processes, a slow task with a side effect, SIGKILL the one holding the lease. The survivor reclaims it after the visibility timeout and finishes it; the side effect happens once. `scripts/check_p4.sh` fails if this test is skipped.
+
+![Queue load test](results/loadtest-2026-12-15.png)
 
 **Traces.** Every run is one OpenTelemetry trace: a `klaus.run` root span (run id, goal, each agent event as a span event), an `llm.<purpose>` span per model call (model, tokens in/out, $ cost, error) and a `tool.<worker>.<action>` span per tool call (args, result, error, retries, duration; queue wait in queue mode). In queue mode the `traceparent` rides in the stream entry, so the worker's `queue.execute` span joins the caller's trace. Spans are written as JSONL, one file per trace, under `KLAUS_TRACE_DIR` (default `state/traces/`; eval runs use `results/traces/<report>/`). OTLP export is added only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. JSONL needs no collector, can be committed next to the eval report, and `klaus trace` can read it with no other service running.
 
@@ -388,7 +390,7 @@ KLAUS_RUNTIME=queue klaus run "What is 17 * 23?" # in another
 
 **Run viewer.** The console has a **Runs** tab: pick a run and it replays from its trace (plans, reflections, LLM calls with tokens and cost, tool calls with args, results and errors, the answer). It reads `GET /api/runs` and `/api/runs/{id}/trace`. The owner sees every run, everyone else only their own. In a terminal, `klaus trace <run_id>` prints the same replay for eval runs (e.g. `klaus trace st01_calc-r1`). `scripts/check_ui.py` drives it in headless Chromium at 390x844 and fails on horizontal scroll ([screenshot](results/screenshots/run-viewer-390.png)).
 
-Check: `bash scripts/check_p4.sh`.
+Check: `bash scripts/check_p4.sh` for the queue and load test (roadmap phase 4, judged alone), `bash scripts/check_tracing.sh` for traces, costs and the run viewer (roadmap phase 5).
 
 ## Safety and memory (phase 5)
 

@@ -54,6 +54,17 @@ The mock rows use the rule-based demo planner, so they measure the harness, not 
 | 2026-12-14 | 6 after | phase 6 after: workspace config + /klaus setup, template worker, KLAUS_EXTRA_WORKERS, custom eval suite (no loop changes; code at 9514d8f) | mock x1 (53 runs) | demo (no LLM) | 24.5% | 1.04 | 0 / 0 | $0.000000 | 0.001415 / 0.005295 s | 0.0% | 100.0% | [results/2026-12-14-mock-demo-phase6-after.json](2026-12-14-mock-demo-phase6-after.json) |
 | 2026-12-14 | 6 after | phase 6 after: workspace config + /klaus setup, template worker, KLAUS_EXTRA_WORKERS, custom eval suite (no loop changes; code at 9514d8f) | all x2 (116 runs) | gpt-4o-mini | 87.9% (87.9-87.9) | 1.99 | 891152 / 23581 | $0.089482 | 3.101 / 7.509 s | 22.5% | 100.0% | [results/2026-12-15-all-openai-phase6-after.json](2026-12-15-all-openai-phase6-after.json) |
 
+## Queue load tests (roadmap phase 4)
+
+`scripts/loadtest.py`: N goals submitted at once through queue mode, each one tool call
+to a mock tool that sleeps, run against 1, 2 and 4 `klaus worker --queue --pool 1`
+processes on one machine. Throughput is tool tasks completed per wall-clock second for the
+whole batch; latency is wall clock per goal. Rows come from `scripts/history_row.py --loadtest`.
+
+| date | phase | setup | workers | goals ok | tool tasks/s | p50 latency | p95 latency | results file |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-15 | 4 | 50 goals, 0.1 s mock tool, demo planner | 1 / 2 / 4 | 50/50 / 50/50 / 50/50 | 9.7 / 19.1 / 36.2 | 2.64 / 1.34 / 0.711 s | 4.91 / 2.45 / 1.26 s | [results/loadtest-2026-12-15.json](loadtest-2026-12-15.json) |
+
 ## Before phase 1
 
 There was no eval suite before this phase, only `scripts/eval.py` (6 goals, demo planner,

@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-15",
+  "goals": 50,
+  "tool_latency_s": 0.1,
+  "planner": "demo",
+  "machine": {
+    "cpus": 8,
+    "python": "3.13.5"
+  },
+  "note": "throughput = tool tasks completed / wall seconds for the batch; latency = wall clock per goal (handle_goal); tracing on (JSONL to a temp dir).",
+  "rows": [
+    {
+      "workers": 1,
+      "goals": 50,
+      "goals_ok": 50,
+      "tool_tasks": 50,
+      "wall_s": 5.168262150000373,
+      "throughput_tasks_per_s": 9.674431859072085,
+      "throughput_goals_per_s": 9.674431859072085,
+      "p50_latency_s": 2.6440176264986803,
+      "p95_latency_s": 4.914634122746429,
+      "max_latency_s": 5.166762870998355
+    },
+    {
+      "workers": 2,
+      "goals": 50,
+      "goals_ok": 50,
+      "tool_tasks": 50,
+      "wall_s": 2.6129259029985406,
+      "throughput_tasks_per_s": 19.135636392375694,
+      "throughput_goals_per_s": 19.135636392375694,
+      "p50_latency_s": 1.342597154998657,
+      "p95_latency_s": 2.4492005616470123,
+      "max_latency_s": 2.578475383001205
+    },
+    {
+      "workers": 4,
+      "goals": 50,
+      "goals_ok": 50,
+      "tool_tasks": 50,
+      "wall_s": 1.3822760160037433,
+      "throughput_tasks_per_s": 36.17222567787402,
+      "throughput_goals_per_s": 36.17222567787402,
+      "p50_latency_s": 0.7112937125020835,
+      "p95_latency_s": 1.2622553628018067,
+      "max_latency_s": 1.3350269110014779
+    }
+  ]
+}
