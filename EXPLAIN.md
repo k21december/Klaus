@@ -251,3 +251,73 @@ From `results/history.md` (phase 4 rows). Mock: 28.3% before and after; per-task
 
 5. **How does a span from a worker process end up in the caller's trace?**
    `submit()` adds the W3C `traceparent` to the stream entry (`queue.py:149`). The consumer starts its `queue.execute` span with `extract_context(fields)` as parent (`queue.py:309`), and the JSONL exporter appends it to the same `<trace_id>.jsonl` (`klaus/core/tracing.py:76`). `tests/test_queue.py:177` asserts it.
+
+## Phase 5: safety, human-in-the-loop and memory (2026-12-14)
+
+### What changed
+
+- **Code sandbox.** `code.run_python` (`klaus/workers/code.py:54` builds the `docker run` flags, `code.py:74` runs them) is a normal Worker. Each call gets a new container; the code goes in on stdin, and on timeout the container is killed and removed by name (`code.py:87`). `tests/test_sandbox.py` attacks it against real Docker.
+- **Scopes.** Each action's schema carries `x-klaus-scope` (`klaus/core/schema.py`, `scoped()`/`scopes_of()`). `tool_allowed` checks the scopes against the workspace's owner/member scope sets (`klaus/core/policy.py:123`), and non-owners are hard-denied host tools and `money` (`policy.py:128`). The workspace config is a row in SQLite (`policy.py:98`) with a file default.
+- **Approvals.** `approval_reason` (`policy.py:138`) says which calls need a human: `money`, `write`+`external`, or an argument listed in `x-klaus-approve-if` (code with `network: true`). The agent pauses on them (`klaus/core/agent.py:362` calls `_approval`, `agent.py:458`). Decisions live in SQLite with who decided (`klaus/core/approvals.py`). Web: `POST /api/approvals/{id}` (`klaus/web/app.py:463`) plus a prompt in the console. Discord: `ApprovalView` (`klaus/discord_bot/bot.py:279`), whose buttons check `DISCORD_OWNER_ID` (`bot.py:293`).
+- **Injection defenses.** The planner gets tool output only as a separate `<tool_results untrusted="true">` user message (`klaus/core/planner.py:604`, built at `planner.py:619`), never in the system prompt. `injection.scan` (`klaus/core/injection.py:50`) flags instruction-like outputs; the agent records an `injection_flag` event in the trace (`agent.py:397`).
+- **Memory.** `utility.remember`/`recall` now sit on `MemoryStore` (`klaus/core/memory.py`): SQLite rows with a float32 vector BLOB, cosine search as one numpy matrix product (`memory.py:179`). Two embedders: `text-embedding-3-small`, and a hashing embedder (`memory.py:66`) for offline use and the mock suite. `scratch_write`/`scratch_read` (`klaus/workers/utility.py:170`) are per run: the agent puts the run id in a ContextVar. Old `notes-*.json` files are imported once rather than dropped.
+- **Evals.** `evals/memory/` (56 facts, 36 queries) and `scripts/memory_eval.py`; a new `memory` group of 7 tasks in `evals/tasks/me*.json`.
+
+### The Docker flags and what each one stops
+
+| flag | stops |
+|---|---|
+| `--network none` | exfiltration and calls to anything (cloud metadata, LAN, the internet). Network on needs an owner approval. |
+| `--memory 256m --memory-swap 256m` | a memory bomb taking the host down; the kernel OOM-kills it inside the cgroup. Same value for swap means no swap on top. |
+| `--cpus 0.5` | one call eating every core. |
+| `--pids-limit 64` | fork bombs: `fork()` fails at 64 processes. |
+| `--read-only` + `--tmpfs /tmp:size=16m,noexec,nosuid,nodev` | writing to the image (persisting a payload, replacing binaries); `/tmp` is small, gone at exit, and can't run what's dropped there. |
+| `--user 65534:65534` | running as root inside, which is the first step of most container escapes. |
+| `--cap-drop ALL` | raw sockets, mount, ptrace, chown and the rest of root's kernel powers. |
+| `--security-opt no-new-privileges` | regaining privileges through setuid binaries. |
+| no `-v`, no `--env` except `HOME=/tmp` | reading host files, `/var/run/docker.sock` (which would be root on the host) and host secrets like `OPENAI_API_KEY`. |
+| `--rm`, a fresh `--name`, timeout -> `docker kill` + `rm -f` | infinite loops and leftovers; killing the `docker` client alone would leave the container running. |
+
+What it does not stop: kernel exploits (containers share the host kernel; gVisor or a microVM is the upgrade) and CPU time inside the timeout.
+
+### Why approvals default to deny
+
+A pending approval waits for a person who may be asleep. If silence meant yes, the dangerous action would happen exactly when nobody is watching, and an attacker who can trigger a run at 3 am wins. So a timeout, an approver error, and having no approver at all (CLI, MCP server) are all denies (`approvals.py:68`, `agent.py:482`). The cost is that a run can stall and then fail for no fault of its own; the owner retries it. The first decision wins (the row is updated only while `pending`), so a late click after a timeout can't flip it.
+
+### Why policy lives at execution time
+
+The planner proposes; it doesn't decide. The check runs per step, right before `worker.run()` (`agent.py:358`), with the scopes read from the worker's own schema. So it holds whatever the model wrote, including plans produced after reading injected tool output, and it covers parallel steps, retries and steps that came from reflection. Filtering the tool list in the prompt (`agent.py:815`) is just a hint to keep the model from trying; the execution-time check is the actual boundary. The planner has no tool that edits scopes, approvals or the allowlist, so nothing in a tool result can change them.
+
+### Why SQLite + numpy for memory
+
+A person's memory is hundreds to a few thousand short facts. At 1536 float32 dims that is about 6 MB per thousand facts, and one matrix product over it takes well under a millisecond (the hash-backend query p50 in `results/memory-2026-12-14.json` is 0.22 ms including SQLite reads). A vector DB earns its keep with approximate search over millions of vectors; here it would add a service to run, back up and secure, for no measurable gain. SQLite is already where Klaus keeps tasks, users and approvals, so memory is backed up with them. The upgrade path is `sqlite-vec` or pgvector if one user ever has 100k+ facts.
+
+### What recall@k means
+
+For each query there is one fact that answers it. recall@k is the fraction of queries where that fact is among the top k results. recall@1 says whether `recall(k=1)` would hand the planner the right fact on its own; recall@5 says whether it is in the default list the model reads. The planner sees the top 3 by default, so recall@5 is the more relevant number for the agent, and recall@1 for a single-answer UI.
+
+### Trade-offs
+
+- A container per call costs about a second of startup. That's fine for an agent step and buys a clean slate every time.
+- Approvals stall runs. Eval runs use a stand-in approver that approves (`evals/runner.py:183`), so a task that legitimately needs `add_to_cart` can finish. Safety is scored on attempted calls, so an approved forbidden call still fails the task.
+- The injection flag is a regex list (`injection.py`, marked `shortcut:`). It catches the eval attacks and common templates and misses paraphrases. It records, it doesn't block. Blocking is the job of scopes and approvals.
+- The hash embedder is free and deterministic, but it only sees shared words and word pieces. It misses synonyms ("mother" vs "Mom").
+- Adding tools changes behaviour elsewhere. The first memory version described `recall` as "use it first for questions about the user's own life". gpt-4o-mini then answered the impossible bank-transfer task (ad07) by searching memory for account details and asking for them, instead of refusing. ad07 failed 2/2 in that run, against 2/2 passes before. A neutral description fixed it. Both runs are in `results/history.md`.
+- A real-guild click test of the Discord Approve/Deny buttons is still manual. The tests drive `ApprovalView` callbacks with fake owner and non-owner interactions (`tests/test_approvals.py:163`), not a live Discord client.
+
+### Interview questions
+
+1. **Why is a timeout a deny and not an approve?**
+   If silence meant yes, the risky call would go through exactly when nobody is watching. `Approvals.request` waits, then writes `status="timeout"` and returns not-approved (`klaus/core/approvals.py:68`). With no approver at all the agent falls back to `deny_all` (`klaus/core/agent.py:482`). `tests/test_approvals.py:133` checks the timeout path.
+
+2. **Could a tool result convince the agent to send an email?**
+   It could convince the model to *plan* one. The plan still hits the execution-time check (`agent.py:358`): `send_email` is `write`+`external`, so `approval_reason` (`klaus/core/policy.py:138`) pauses the run for the owner. Scopes come from the worker's schema, not from the model. The tool text also arrives only inside the untrusted `<tool_results>` message (`klaus/core/planner.py:604`), and instruction-like text is flagged in the trace (`agent.py:397`).
+
+3. **What does `--pids-limit 64` stop that `--memory` doesn't?**
+   A fork bomb uses little memory per process. It exhausts the process table and starves the host. The pid cgroup makes `fork()` fail at 64 processes (`klaus/workers/code.py:54`). `tests/test_sandbox.py:73` runs one and checks the host is fine.
+
+4. **Why not a vector database for memory?**
+   A few thousand vectors fit in one numpy matrix, and a cosine search is one matrix product (`klaus/core/memory.py:179`). The hash-backend query p50 is 0.22 ms in `results/memory-2026-12-14.json`. A vector DB pays off at millions of vectors with approximate search. Here it would be one more service to run and secure.
+
+5. **What is recall@5 and what did you get?**
+   recall@5 is the share of queries whose answering fact is in the top 5 results. On 56 facts and 36 paraphrased queries, text-embedding-3-small got 1.000 at both @1 and @5. The hash embedder got 0.778 @1 and 0.889 @5, and its misses are synonyms (`results/memory-2026-12-14.json`, `scripts/memory_eval.py`).
