@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     ev = sub.add_parser("eval", help="Run the eval suite and write results/.")
     ev.add_argument("--planner", choices=("demo", "openai"), default="demo")
     ev.add_argument("--model", help="OpenAI model (default KLAUS_EVAL_MODEL or gpt-4o-mini).")
-    ev.add_argument("--suite", choices=("mock", "live", "all"), default="mock",
+    ev.add_argument("--suite", choices=("mock", "live", "all", "custom"), default="mock",
                     help="mock: tasks on mock workers (evals/tasks); live: real read-only workers; all: both.")
     ev.add_argument("--repeat", type=int, default=1)
     ev.add_argument("--tasks", default="*", help="Glob on task id or file name.")

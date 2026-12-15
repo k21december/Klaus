@@ -401,6 +401,26 @@ def _host_step(goal: str) -> dict[str, Any] | None:
     return None
 
 
+_EXPLICIT = re.compile(
+    r"\bcall\s+([a-z][a-z0-9_-]*)\.([a-z][a-z0-9_]*)\b(?:\s+with\s+(\{.*\}))?",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _explicit_call(goal: str) -> dict[str, Any] | None:
+    match = _EXPLICIT.search(goal)
+    if match is None:
+        return None
+    worker, action, raw = match.groups()
+    try:
+        kwargs = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        kwargs = {}  # the schema check then tells the user which field is missing
+    if not isinstance(kwargs, dict):
+        kwargs = {}
+    return _step(worker, action, "The goal names this tool call explicitly.", **kwargs)
+
+
 def _offering(tools: dict[str, dict[str, str]], action: str) -> str | None:
     return next((worker for worker, actions in tools.items() if action in actions), None)
 
@@ -665,6 +685,16 @@ class DemoPlanner:
     ) -> list[dict[str, Any]]:
         self.usage.append({"model": "", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0})
         blocked_set = set(blocked)
+        explicit = _explicit_call(goal)
+        if explicit is not None:
+            # "call worker.action with {json}": the offline way to reach any
+            # tool, custom ones included. An unknown or hidden tool is still
+            # named, so the agent reports why it can't run.
+            key = (explicit["worker"], explicit["action"])
+            tried = any((e.get("worker"), e.get("action")) == key for e in history)
+            if key in blocked_set or tried:  # one attempt; a failure is reported, not retried
+                return []
+            return [explicit]
         host = _host_step(goal)
         if host is not None and host["worker"] not in tools:
             # This account cannot see the tool. Name it anyway so the agent's

@@ -222,7 +222,7 @@ class WorkerRegistry:
     # Auto-discovery
     # ------------------------------------------------------------------
 
-    def auto_register(self, *, mcp: bool = True) -> None:
+    def auto_register(self, *, mcp: bool = True, extra: bool = True) -> None:
         """Import all worker modules and register their default instances.
 
         Each worker module is expected to expose a module-level ``worker``
@@ -261,8 +261,20 @@ class WorkerRegistry:
                 self._errors[module_path] = str(exc)
                 log.exception("Failed to import/register %s", module_path)
 
+        if extra:
+            self.register_extra()
         if mcp:
             self._register_mcp()
+
+    def register_extra(self) -> None:
+        """Register custom workers named in ``KLAUS_EXTRA_WORKERS`` (see
+        docs/custom-tool.md). A broken one shows up as ``unavailable``."""
+        for entry, instance, error in load_extra_workers(config.get("KLAUS_EXTRA_WORKERS") or ""):
+            if instance is not None:
+                self.register(instance)
+            else:
+                self._errors[entry] = error
+                log.error("Custom worker %s failed: %s", entry, error)
 
     def _register_mcp(self) -> None:
         from klaus.workers.mcp_worker import config_path, load_mcp_workers
@@ -304,3 +316,41 @@ def _close(worker: Worker) -> None:
             close()
         except Exception:  # closing a dead worker must not break the registry
             log.exception("Closing worker %s failed", worker.name)
+
+
+def load_extra_workers(spec: str) -> list[tuple[str, Worker | None, str]]:
+    """Load custom workers from a comma-separated list of ``.py`` file paths
+    or dotted module names; each must define a module-level ``worker``.
+
+    Returns ``(entry, worker or None, error)`` per entry, so one broken file
+    does not stop the others. File paths are relative to the current
+    directory. This runs the file's code: only list files you trust.
+    """
+    import importlib
+    import importlib.util
+    from pathlib import Path
+
+    from klaus.workers.base import Worker
+
+    loaded: list[tuple[str, Worker | None, str]] = []
+    for entry in (e.strip() for e in spec.split(",")):
+        if not entry:
+            continue
+        try:
+            if entry.endswith(".py"):
+                path = Path(entry).resolve()
+                module_spec = importlib.util.spec_from_file_location(
+                    f"klaus_custom_{path.stem}", path)
+                if module_spec is None or module_spec.loader is None:
+                    raise ImportError(f"cannot load {path}")
+                module = importlib.util.module_from_spec(module_spec)
+                module_spec.loader.exec_module(module)
+            else:
+                module = importlib.import_module(entry)
+            instance = getattr(module, "worker", None)
+            if not isinstance(instance, Worker):
+                raise TypeError("module has no 'worker' that is a Worker instance")
+            loaded.append((entry, instance, ""))
+        except Exception as exc:
+            loaded.append((entry, None, f"{exc.__class__.__name__}: {exc}"))
+    return loaded

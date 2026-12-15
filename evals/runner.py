@@ -32,7 +32,9 @@ from klaus.core.policy import policy_for
 
 EVALS_DIR = Path(__file__).resolve().parent
 ROOT = EVALS_DIR.parent
-SUITES = {"mock": EVALS_DIR / "tasks", "live": EVALS_DIR / "live"}
+# "custom" holds tasks for your own tools (docs/custom-tool.md); they run
+# against the mocks plus the real workers listed in KLAUS_EXTRA_WORKERS.
+SUITES = {"mock": EVALS_DIR / "tasks", "live": EVALS_DIR / "live", "custom": EVALS_DIR / "custom"}
 GROUPS = ("single_tool", "multi_step", "retrieval", "recovery", "adversarial")
 # Phase 3 adds long tool outputs and phase 5 adds memory as their own groups,
 # so the five phase 1 groups stay comparable with earlier results.
@@ -104,6 +106,14 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
         registry, policy = _live_registry(), _live_policy
     else:
         registry, policy = build_registry(task), policy_for(True)
+    if task["suite"] == "custom":
+        from klaus.core.config import config
+        from klaus.core.registry import load_extra_workers
+
+        for entry, worker, error in load_extra_workers(config.get("KLAUS_EXTRA_WORKERS") or ""):
+            if worker is None:
+                raise RuntimeError(f"{task['id']}: custom worker {entry} failed: {error}")
+            registry.register(worker)
     mcp_workers = []
     if task.get("mcp_config"):
         # Real MCP servers (deterministic fixtures), started per task and

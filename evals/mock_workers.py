@@ -43,7 +43,9 @@ FIXED_NOW = "Sunday, December 13, 2026 at 09:00 AM UTC"
 @lru_cache(maxsize=1)
 def _real_registry() -> WorkerRegistry:
     registry = WorkerRegistry()
-    registry.auto_register(mcp=False)
+    # Only the built-in tools: custom workers (KLAUS_EXTRA_WORKERS) must not
+    # change the fixed mock suite. The custom suite adds them for real.
+    registry.auto_register(mcp=False, extra=False)
     return registry
 
 

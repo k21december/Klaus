@@ -33,13 +33,23 @@ If the Docker daemon isn't running: `sudo dockerd >/tmp/dockerd.log 2>&1 &`. The
 
 ## Run without Docker
 
-```bash
+From the repo root. This block needs no keys: without `OPENAI_API_KEY` the demo planner answers.
+
+```bash title=step
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
-.venv/bin/pip install --no-deps -e .     # installs the `klaus` command
+.venv/bin/pip install -q -r requirements.txt
+.venv/bin/pip install -q --no-deps -e .     # installs the `klaus` command
 .venv/bin/klaus run "What is 17 * 23?"
+```
+
+It prints `17 * 23 = 391`. For tests and lint add the dev requirements, and start the web console:
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
 bash scripts/start_local.sh              # web console
 ```
+
+Blocks marked `title=step` are the ones `scripts/fresh_clone_test.sh` runs on a fresh clone, so keep them working when you edit this file. Next: [add your own tool](custom-tool.md).
 
 ## Evals
 
