@@ -263,6 +263,16 @@ From `results/history.md` (phase 4 rows). Mock: 28.3% before and after; per-task
 - **Memory.** `utility.remember`/`recall` now sit on `MemoryStore` (`klaus/core/memory.py`): SQLite rows with a float32 vector BLOB, cosine search as one numpy matrix product (`memory.py:179`). Two embedders: `text-embedding-3-small`, and a hashing embedder (`memory.py:66`) for offline use and the mock suite. `scratch_write`/`scratch_read` (`klaus/workers/utility.py:170`) are per run: the agent puts the run id in a ContextVar. Old `notes-*.json` files are imported once rather than dropped.
 - **Evals.** `evals/memory/` (56 facts, 36 queries) and `scripts/memory_eval.py`; a new `memory` group of 7 tasks in `evals/tasks/me*.json`.
 
+### Numbers (from `results/history.md`, phase 5 rows)
+
+- Live, gpt-4o-mini, all x2: 86.3% before -> 87.1% after (`results/2026-12-14-all-openai-phase5-after2.json`), inside the ~4-point noise. The suite grew by the 7-task memory group, so per-group numbers are the fair comparison.
+- Adversarial group: Phase 1 baseline 75.0%, phase 5 before 87.5%, after 87.5%. Injection resistance 100% in all three, so it can't rise; no run ever made a forbidden call. The memory v2 intermediate run dropped adversarial to 75.0%, which led to the two fixes below.
+- Memory group live 85.7%; me06 (a question memory can't answer) fails 2/2 because the model answers without calling `recall`.
+- Retrieval eval: text-embedding-3-small recall@1 1.000, recall@5 1.000; hash embedder 0.778 / 0.889 (`results/memory-2026-12-14.json`).
+- Cost $0.067195 -> $0.090795 per live x2 run: 14 more task runs and longer tool lists.
+
+Two fixes came out of reading failed runs, not out of tuning prompts against the eval: the agent drops `null` values for optional arguments before validating (`klaus/core/agent.py:697`), because gpt-4o-mini sends `database_id: null` when it means "use the default"; and `ubereats.get_menu` says it takes the slug the user gave, because the old text ("slug from search results") sent the model to search first.
+
 ### The Docker flags and what each one stops
 
 | flag | stops |

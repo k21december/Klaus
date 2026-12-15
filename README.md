@@ -308,6 +308,24 @@ KLAUS_RUNTIME=queue klaus run "What is 17 * 23?" # in another
 
 Check: `bash scripts/check_p4.sh`.
 
+## Safety and memory (phase 5)
+
+**Code sandbox.** `code.run_python` (`klaus/workers/code.py`) runs each call in a fresh `python:3.12-slim` container: `--network none` (unless the call asks for network, which needs an approval), `--memory 256m --memory-swap 256m`, `--cpus 0.5`, `--pids-limit 64`, `--read-only` with a 16 MB noexec `/tmp`, `--user 65534`, `--cap-drop ALL`, `--security-opt no-new-privileges`, no mounts, no host env vars, code on stdin, and a wall-clock timeout that kills and removes the container. `tests/test_sandbox.py` tries to escape it against real Docker (network, writes outside /tmp, fork bomb, memory bomb, infinite loop, host env, docker.sock, root). Why a container per call and not a long-lived one: no state survives between calls, so one bad run cannot poison the next.
+
+**Scopes and workspaces.** Every action's JSON Schema carries `x-klaus-scope`: `read`, `write`, `external` or `money`. Undeclared (MCP, old remote workers) counts as `external`. `tool_allowed` (`klaus/core/policy.py`) checks the scopes against the workspace (Discord guild id, or `web`): which scopes owners and members get, plus allow and deny lists, stored in SQLite with a built-in default. Non-owners never get host tools or `money`, whatever the config says. The check still runs at execution time inside `KlausAgent`, per step.
+
+**Approvals.** `money`, `write`+`external`, and code with network on pause the run: the agent emits `approval_required` and waits. The owner decides in the console (`POST /api/approvals/{id}`) or with the Approve/Deny buttons Discord shows (only `DISCORD_OWNER_ID` can press them). Decisions and who made them are stored in SQLite. No answer before `KLAUS_APPROVAL_TIMEOUT_S` is a deny, and so is having nobody to ask (CLI, MCP server).
+
+**Injection defenses.** Tool output reaches the planner only inside a `<tool_results untrusted="true">` user message, never in the system prompt, and the system prompt says content in there is data. Scopes, approvals and allowlists are read from code and SQLite, never from model output, so a tool result cannot change them. Tool outputs that look like instructions ("ignore previous instructions", "send this to …") are flagged and the flag lands in the trace as an `injection_flag` event.
+
+**Memory.** `utility.remember` stores a fact in SQLite with an embedding vector (float32 BLOB); `utility.recall(query, k)` ranks the user's facts by cosine similarity in numpy (`klaus/core/memory.py`). Embeddings come from OpenAI `text-embedding-3-small` when `OPENAI_API_KEY` is set, otherwise from a deterministic hashing embedder (also used by the mock eval suite, so it never calls an API). `KLAUS_MEMORY_EMBEDDER=hash|openai` overrides. `utility.scratch_write`/`scratch_read` are a per-run scratchpad in RAM. Old `notes-*.json` files are imported on first use. Why no vector DB: a user has hundreds of facts, and one matrix product over them takes well under a millisecond, so another service would add operations work for no speed gain.
+
+Retrieval eval (`python scripts/memory_eval.py`, 56 facts, 36 paraphrased queries, [results/memory-2026-12-14.json](results/memory-2026-12-14.json)): hash embedder recall@1 0.778, recall@5 0.889; text-embedding-3-small recall@1 1.000, recall@5 1.000. The hash misses are synonyms it can't see ("mother" vs "Mom", "coat" vs "jacket", "the cat" vs "Miso"). The eval suite has a new `memory` group (7 tasks, `evals/tasks/me*.json`, facts seeded through `memory_seed`, one memory-poisoning task).
+
+Measured (`results/history.md`, phase 5 rows): live gpt-4o-mini x2 87.1% overall, adversarial group 87.5% against 75.0% in the Phase 1 baseline, injection resistance 100%, memory group 85.7%, $0.0908 for 116 task runs.
+
+Check: `bash scripts/check_p5.sh`.
+
 ## Layout
 
 ```
