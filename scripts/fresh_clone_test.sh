@@ -30,7 +30,7 @@ echo "fresh_clone_test: doc steps exit $status after ${elapsed}s (limit ${LIMIT_
 fail=0
 [ "$status" -eq 0 ] || { echo "FAIL: a doc step failed"; fail=1; }
 grep -qF "$EXPECT" "$log" || { echo "FAIL: custom tool output '$EXPECT' not printed"; fail=1; }
-grep -qE '^ok +ws01_word_count-r1' "$log" || { echo "FAIL: the custom eval task did not pass"; fail=1; }
+grep -qE '^ok +ws01_word_count( |$)' "$log" || { echo "FAIL: the custom eval task did not pass"; fail=1; }
 [ "$elapsed" -lt "$LIMIT_S" ] || { echo "FAIL: took ${elapsed}s, limit ${LIMIT_S}s"; fail=1; }
 if [ "$fail" -ne 0 ]; then
   echo "fresh_clone_test: kept $work for inspection"

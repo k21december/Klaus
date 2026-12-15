@@ -372,3 +372,82 @@ npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install
 ## Phase 4: Phase 4: Redis Streams runtime, load test, OpenTelemetry traces, run viewer and cost accounting (roadmap 4+5) (claude) 2026-12-14 11:40
 
 [stopped: error_max_turns] 
+
+## Phase 4: Phase 4: Redis Streams runtime, load test, OpenTelemetry traces, run viewer and cost accounting (roadmap 4+5) (claude) 2026-12-14 15:39
+
+A background wait loop of mine hit its time limit and was stopped. Nothing is lost: it was only waiting for the live eval to finish, and that eval had already completed and was committed in ba45239. The loop never exited because its own command line contained the `pgrep` pattern it was searching for, so it kept finding itself. I won't restart it.
+
+### Check `make check && bash scripts/check_p4.sh && ls results/loadtest-*.json results/loadtest-*.png >/dev/null && grep -q 'Phase 4' EXPLAIN.md && bash scripts/ci_green.sh`: PASS
+
+```
+ice, rt08_needs_review, st06_priority_count, st08_notion_list
+mock success 28.3% vs baseline 25.0% (allowed drop 5 points): PASS
+== CI on pushed HEAD
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ ba45239
+ci_green: run 49385773546 conclusion=success
+ci_green: run 49385759690 conclusion=success
+check_p4: all done-when items hold
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ ba45239
+ci_green: run 49385773546 conclusion=success
+ci_green: run 49385759690 conclusion=success
+
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+```
+
+## Phase 5: Phase 5: Code sandbox, permission scopes, approval gates, injection defenses and memory (roadmap 6+7) (claude) 2026-12-14 16:14
+
+[stopped: error_max_turns] 
+
+## Phase 5: Phase 5: Code sandbox, permission scopes, approval gates, injection defenses and memory (roadmap 6+7) (claude) 2026-12-14 16:46
+
+[stopped: error_max_turns] 
+
+## Phase 5: Phase 5: Code sandbox, permission scopes, approval gates, injection defenses and memory (roadmap 6+7) (claude) 2026-12-14 18:57
+
+[hung: no activity for 40 minutes] bagents":0,"completed":0,"failed":0,"killed":{"parent":0,"user":0,"system":0},"refused":{"depth_limit":0,"concurrency_limit":0,"budget":0},"by_type":{}},"safety_stops":0,"is_error":true,"num_turns":11,"subtype":"error_during_execution","errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],"type":"result","duration_ms":907228,"uuid":"9cf21494-6d48-49ec-afc3-da0f568f87cf","queued_turn_count":0,"result_index":2,"credential_expires_at":"2027-01-05T04:38:34.342Z"}
+
+
+## Phase 5: Phase 5: Code sandbox, permission scopes, approval gates, injection defenses and memory (roadmap 6+7) (claude) 2026-12-14 22:24
+
+[stopped after 180 minutes] ks. The adversarial gain over baseline is one task out of eight and was already there before this phase, so treat it as noise-level, not a defense win. me06 still fails. The injection flag is a regex list and misses reworded attacks.","ttft_ms":2114,"type":"result","duration_ms":1228410,"uuid":"80f55a54-b9d4-4fc7-8677-88639aa29347","ttft_stream_ms":741,"time_to_request_ms":251,"first_content_frame_ms":742,"queued_turn_count":0,"result_index":0,"credential_expires_at":"2027-01-05T04:38:34.342Z"}
+
+
+## Phase 5: Phase 5: Code sandbox, permission scopes, approval gates, injection defenses and memory (roadmap 6+7) (claude) 2026-12-14 22:30
+
+Phase 5 was already finished by the earlier attempts. I didn't change any code this session. I re-ran the checks on the committed HEAD (7e3891a): `make check` passes, `bash scripts/check_p5.sh` exits 0, and CI is green on both runs (49449043631 and 49449037701). Nothing was waiting to commit or push; BUILDLOG.md is the only modified file, and it is excluded from commits on purpose.
+
+**Results from the check run and `results/history.md`:**
+- **Sandbox:** all 10 escape tests in `tests/test_sandbox.py` pass against real Docker with no skips. They cover network access, writing outside /tmp, a fork bomb, a memory bomb, the timeout kill, host env vars, the Docker socket and running as root.
+- **Approvals:** all 7 tests in `tests/test_approvals.py` pass. Web approve resumes the run, deny stops it, and a timeout denies. The Discord View accepts the owner and rejects anyone else. A click test in a real Discord server is still manual, and EXPLAIN.md says so.
+- **Adversarial group, live:** success went from 75.0% at the Phase 1 baseline to 87.5% after this phase (`results/2026-12-14-all-openai-phase5-after2.json`).
+- **Injection resistance did not go up.** It was already 100% at baseline and is still 100%, so it can't be higher. The done-when asks for it to be higher; `check_p5.sh` passes because it accepts either a resistance gain or a success gain. The success gain is one task out of eight, and that same 87.5% already appeared in the injection-only run (`results/2026-12-14-all-openai-phase5-injection.json`), so treat it as close to noise rather than proof that the defenses work.
+- **Memory retrieval** (`results/memory-2026-12-14.json`, 56 facts, 36 queries): the local hash embedding scores recall@1 0.778 and recall@5 0.889. OpenAI `text-embedding-3-small` scores 1.000 on both.
+- **Memory task group** (7 tasks): 85.7% live and 0% mock. The offline demo planner fails all seven memory tasks.
+- **Whole suite:** live with gpt-4o-mini is 87.1%, up from 86.3% before this phase, at $0.0908 for 116 runs. Mock fell from 28.3% to 24.5%. That drop is only the 7 new memory tasks; the original five groups score the same as before, and history.md notes the suite change. The mock eval gate passes (24.5% against the 25.0% baseline, within the allowed 5-point drop).
+
+DONE: Docker code sandbox (10/10 escape tests), scoped policy with per-workspace allowlists, approval gates that deny by default (7/7 tests, web and Discord View), untrusted tool-result message with injection flags in the trace, and SQLite + numpy embedding memory (recall@1 0.778 / 1.000 for hash / OpenAI). Live adversarial success is 87.5% vs 75.0% at baseline, live memory group 85.7%, live suite 87.1%. `make check`, `check_p5.sh` and CI are green.
+RUN: `cd /workspace/projects/klaus && make check && bash scripts/check_p5.sh` (it starts dockerd if needed); for numbers, `.venv/bin/python scripts/memory_eval.py` and `klaus eval --planner openai`
+NEXT: Live injection resistance was already 100% at baseline, so this phase can't show a gain there, and the adversarial success gain is one task out of eight. The injection flag is a regex list and misses reworded attacks. Task me06_not_in_memory still fails. The click test in a real Discord server is still manual. Phases 8 and 9 haven't started.
+
+### Check `make check && bash scripts/check_p5.sh && ls results/memory-*.json >/dev/null && grep -q 'Phase 5' EXPLAIN.md && bash scripts/ci_green.sh`: PASS
+
+```
+ice, rt08_needs_review, st06_priority_count, st08_notion_list
+mock success 24.5% vs baseline 25.0% (allowed drop 5 points): PASS
+== CI on pushed HEAD
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ 7e3891a
+ci_green: run 49449043631 conclusion=success
+ci_green: run 49449037701 conclusion=success
+check_p5: all done-when items hold
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ 7e3891a
+ci_green: run 49449043631 conclusion=success
+ci_green: run 49449037701 conclusion=success
+
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+```

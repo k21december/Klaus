@@ -98,7 +98,7 @@ Tasks in `evals/custom/` run against the mock tools plus your real workers from 
 .venv/bin/klaus eval --suite custom --out custom-results
 ```
 
-The task prints as `ok   ws01_word_count-r1` and the report lands in `custom-results/`. With a key, `klaus eval --suite custom --planner openai` runs the same task with gpt-4o-mini and a natural-language goal is a fairer test of your `describe()` text.
+The task prints as `ok   ws01_word_count` and the report lands in `custom-results/`. With a key, `klaus eval --suite custom --planner openai` runs the same task with gpt-4o-mini and a natural-language goal is a fairer test of your `describe()` text.
 
 ## Checklist
 

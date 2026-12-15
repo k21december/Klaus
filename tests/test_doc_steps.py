@@ -48,7 +48,7 @@ def test_fresh_clone_script_runs_both_docs_and_checks_what_the_doc_promises() ->
     assert "env -i HOME=\"$HOME\" PATH=/usr/local/bin:/usr/bin:/bin" in SCRIPT
     expect = re.search(r'EXPECT="([^"]+)"', SCRIPT).group(1)
     assert f"It prints `{expect}`" in DOC
-    assert "ws01_word_count-r1" in SCRIPT and "ws01_word_count-r1" in DOC
+    assert "ws01_word_count( |$)" in SCRIPT and "`ok   ws01_word_count`" in DOC
     assert re.search(r"LIMIT_S=\$\{FRESH_CLONE_LIMIT_S:-900\}", SCRIPT)  # 15 minutes
 
 
