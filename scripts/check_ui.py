@@ -11,7 +11,7 @@ goal from the composer, opens that run from the Runs tab, and asserts:
   GET /api/runs/{id}/trace) and each step is visible inside the viewport width;
 - document.documentElement.scrollWidth <= 390 (no horizontal scroll).
 
-Saves results/screenshots/run-viewer-390.png. Needs web/dist (npm run build)
+Saves results/screenshots/console-390.png and run-viewer-390.png. Needs web/dist (npm run build)
 and Chromium (python -m playwright install chromium). Exits 0 only if all hold.
 """
 
@@ -32,6 +32,7 @@ from smoke import OWNER, free_port, wait_healthy  # noqa: E402
 WIDTH, HEIGHT = 390, 844
 GOAL = "What is 17 * 23?"
 SHOT = ROOT / "results" / "screenshots" / "run-viewer-390.png"
+CONSOLE_SHOT = ROOT / "results" / "screenshots" / "console-390.png"
 
 
 def check(page, base: str) -> list[str]:
@@ -43,6 +44,8 @@ def check(page, base: str) -> list[str]:
     page.fill("#goal", GOAL)
     page.keyboard.press("Enter")
     expect(page.locator(".bubble.agent").first).to_contain_text("391", timeout=20_000)
+    CONSOLE_SHOT.parent.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(CONSOLE_SHOT))  # the streamed run, for the README
 
     page.get_by_role("tab", name="Runs").click()
     run = page.locator(".history.runs button").first
