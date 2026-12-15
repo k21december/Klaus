@@ -25,13 +25,14 @@ import sys
 from pathlib import Path
 
 import discord
+from discord import app_commands
 from openai import OpenAI
 
 from klaus.core import notifier
 from klaus.core.approvals import Approvals, timeout_s
 from klaus.core.config import config
 from klaus.core.context import current_user_id
-from klaus.core.policy import load_workspace, policy_for
+from klaus.core.policy import PUBLIC_TOOLS, Workspace, load_workspace, policy_for
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ _MONTHS = (
 intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
 
 
 # ---------------------------------------------------------------------------
@@ -346,15 +348,143 @@ async def on_ready() -> None:
     log.info("Klaus is online as %s", client.user)
     print(f"Klaus is online as {client.user}")
     notifier.set_discord_client(client)
+    try:
+        await tree.sync()  # registers /klaus setup with Discord
+    except discord.DiscordException:
+        log.exception("Could not sync slash commands.")
 
 
-def discord_policy(message: discord.Message, owner: bool):
-    """Tool policy for this message: its workspace is the guild id ("dm" outside a guild)."""
+def message_workspace(message: discord.Message) -> Workspace:
+    """The workspace for this message: the guild id, or "dm" outside a guild."""
     from klaus.core.history import TaskHistory
 
     guild = getattr(message, "guild", None)
-    workspace = str(guild.id) if guild else "dm"
-    return policy_for(owner, load_workspace(workspace, TaskHistory()))
+    return load_workspace(str(guild.id) if guild else "dm", TaskHistory())
+
+
+def discord_policy(message: discord.Message, owner: bool, workspace: Workspace | None = None):
+    """Tool policy for this message in its workspace."""
+    return policy_for(owner, workspace or message_workspace(message))
+
+
+def workspace_agent(workspace: Workspace):
+    """A KlausAgent and Budget for this workspace: its planner model and limits,
+    falling back to the deployment defaults when the config leaves them empty."""
+    from dataclasses import replace
+
+    from klaus.core.agent import Budget, KlausAgent
+
+    agent = KlausAgent(model=workspace.planner_model) if workspace.planner_model else KlausAgent()
+    if not workspace.budgets:
+        return agent, None
+    limits = {k: (int(v) if k != "max_usd" else float(v)) for k, v in workspace.budgets.items()}
+    return agent, replace(Budget.from_env(), **limits)
+
+
+# ---------------------------------------------------------------------------
+# /klaus setup: per-server onboarding
+# ---------------------------------------------------------------------------
+
+def can_configure(user_id: object, workspace: Workspace) -> bool:
+    """The Klaus operator (DISCORD_OWNER_ID) or the workspace owner it named.
+    Being workspace owner lets you change this config; it never grants host tools."""
+    return is_discord_owner(user_id) or (
+        bool(workspace.owner_id) and str(user_id) == workspace.owner_id)
+
+
+def setup_workspace(
+    guild_id: str,
+    user_id: str,
+    *,
+    owner_id: str | None = None,
+    model: str | None = None,
+    max_usd: float | None = None,
+    max_steps: int | None = None,
+    allow: str | None = None,
+    history=None,
+) -> str:
+    """Create or update this server's workspace config and describe it.
+
+    Starts from the stored config (or the file default, i.e. today's
+    behaviour) and changes only the options given. Raises ``PermissionError``
+    when the caller may not configure it and ``ValueError`` for bad options.
+    """
+    from klaus.core.history import TaskHistory
+
+    history = history or TaskHistory()
+    current = load_workspace(guild_id, history)
+    if not can_configure(user_id, current):
+        raise PermissionError("Only the owner of this Klaus can run /klaus setup.")
+    cfg = current.to_config()
+    cfg["owner_id"] = str(owner_id or current.owner_id or user_id)
+    if model:
+        cfg["planner_model"] = model.strip()
+    budgets = dict(cfg["budgets"])
+    if max_usd is not None:
+        budgets["max_usd"] = max_usd
+    if max_steps is not None:
+        budgets["max_steps"] = max_steps
+    cfg["budgets"] = budgets
+    if allow is not None:
+        cfg["allow"] = sorted({a.strip() for a in allow.split(",") if a.strip()})
+    workspace = Workspace.from_config(guild_id, cfg)  # validates before storing
+    history.set_workspace_config(guild_id, workspace.to_config(), f"discord:{user_id}")
+    return describe_workspace(workspace)
+
+
+def describe_workspace(ws: Workspace) -> str:
+    member_tools = sorted(
+        [f"{w}.*" if acts is None else f"{w}.{a}" for w, acts in PUBLIC_TOOLS.items()
+         for a in (acts or [None])] + list(ws.allow))
+    budgets = ", ".join(f"{k}={v}" for k, v in sorted(ws.budgets.items())) or "deployment default"
+    return "\n".join([
+        f"Klaus is set up for this server (workspace {ws.name}).",
+        f"Workspace owner: <@{ws.owner_id}>",
+        f"Planner model: {ws.planner_model or 'deployment default'}",
+        f"Budgets per goal: {budgets}",
+        f"Owner scopes: {', '.join(sorted(ws.owner_scopes))}",
+        f"Member scopes: {', '.join(sorted(ws.member_scopes))}",
+        f"Members can use: {', '.join(member_tools)}",
+        f"Denied here: {', '.join(sorted(ws.deny)) or 'nothing extra'}",
+        "Host tools (email, web, notion, ubereats, jobs, agenda) stay with the Klaus owner.",
+    ])
+
+
+klaus_commands = app_commands.Group(name="klaus", description="Klaus workspace commands")
+
+
+@klaus_commands.command(name="setup", description="Create or update Klaus's config for this server")
+@app_commands.describe(
+    model="Planner model for this server (e.g. gpt-4o-mini)",
+    max_usd="Max model spend per goal, in USD",
+    max_steps="Max tool steps per goal",
+    allow="Extra tools for members, comma-separated worker.action or worker.*",
+    owner="Who may change this config later (default: you)",
+)
+async def setup_command(
+    interaction: discord.Interaction,
+    model: str | None = None,
+    max_usd: float | None = None,
+    max_steps: int | None = None,
+    allow: str | None = None,
+    owner: discord.User | None = None,
+) -> None:
+    if interaction.guild is None:
+        await interaction.response.send_message("Run /klaus setup inside a server.", ephemeral=True)
+        return
+    try:
+        reply = await asyncio.to_thread(
+            setup_workspace, str(interaction.guild.id), str(interaction.user.id),
+            owner_id=str(owner.id) if owner else None, model=model, max_usd=max_usd,
+            max_steps=max_steps, allow=allow)
+    except PermissionError as exc:
+        reply = str(exc)
+    except ValueError as exc:
+        reply = f"Setup failed: {exc}"
+    await interaction.response.send_message(reply, ephemeral=True)
+
+
+tree.add_command(klaus_commands)
 
 
 @client.event
@@ -407,16 +537,16 @@ async def on_message(message: discord.Message) -> None:
     # --- Agentic goal (new flow) ---
     if intent_data["intent"] == "agentic_goal":
         try:
-            from klaus.core.agent import KlausAgent
-
-            agent = KlausAgent()
+            workspace = message_workspace(message)
+            agent, budget = workspace_agent(workspace)
             # Non-owners keep their own notes instead of reading the owner's.
             token = current_user_id.set("local" if owner else f"discord:{message.author.id}")
             try:
                 # In a thread, so the event loop stays free to deliver button clicks
                 # while an approval blocks the run.
                 result = await asyncio.to_thread(
-                    agent.handle_goal, user_query, tool_policy=discord_policy(message, owner),
+                    agent.handle_goal, user_query,
+                    tool_policy=discord_policy(message, owner, workspace), budget=budget,
                     approver=discord_approver(message, asyncio.get_running_loop()))
             finally:
                 current_user_id.reset(token)

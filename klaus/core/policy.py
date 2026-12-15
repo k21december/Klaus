@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +56,14 @@ DEFAULT_WORKSPACE: dict[str, Any] = {
     "member_scopes": ["read", "write"],
     "allow": [],  # extra "worker.action" or "worker.*" for non-owners
     "deny": [],   # "worker.action" or "worker.*" denied to everyone here
+    # Phase 6 (pilot): who owns the workspace, which planner model it uses and
+    # its per-goal limits. Empty means the deployment default
+    # (DISCORD_OWNER_ID, DEFAULT_MODEL, KLAUS_BUDGET_* env vars).
+    "owner_id": "",
+    "planner_model": "",
+    "budgets": {},
 }
+BUDGET_KEYS = ("max_steps", "max_tokens", "max_usd")
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,9 @@ class Workspace:
     member_scopes: frozenset[str] = frozenset(DEFAULT_WORKSPACE["member_scopes"])
     allow: frozenset[str] = frozenset()
     deny: frozenset[str] = frozenset()
+    owner_id: str = ""
+    planner_model: str = ""
+    budgets: dict[str, float] = field(default_factory=dict, hash=False)
 
     @classmethod
     def from_config(cls, name: str, cfg: dict[str, Any]) -> Workspace:
@@ -75,12 +85,23 @@ class Workspace:
         for key in ("owner_scopes", "member_scopes"):
             if not set(merged[key]) <= set(SCOPES):
                 raise ValueError(f"{key} must be a subset of {SCOPES}")
+        budgets = dict(merged["budgets"] or {})
+        for key, value in budgets.items():
+            if key not in BUDGET_KEYS:
+                raise ValueError(f"budgets.{key}: expected one of {BUDGET_KEYS}")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise ValueError(f"budgets.{key} must be a positive number")
         return cls(name, *(frozenset(merged[k]) for k in
-                           ("owner_scopes", "member_scopes", "allow", "deny")))
+                           ("owner_scopes", "member_scopes", "allow", "deny")),
+                   owner_id=str(merged["owner_id"] or ""),
+                   planner_model=str(merged["planner_model"] or ""),
+                   budgets=budgets)
 
-    def to_config(self) -> dict[str, list[str]]:
-        return {k: sorted(getattr(self, k))
-                for k in ("owner_scopes", "member_scopes", "allow", "deny")}
+    def to_config(self) -> dict[str, Any]:
+        cfg: dict[str, Any] = {k: sorted(getattr(self, k))
+                               for k in ("owner_scopes", "member_scopes", "allow", "deny")}
+        return {**cfg, "owner_id": self.owner_id, "planner_model": self.planner_model,
+                "budgets": dict(self.budgets)}
 
 
 def _listed(names: frozenset[str], worker: str, action: str) -> bool:
