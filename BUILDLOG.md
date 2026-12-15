@@ -451,3 +451,55 @@ npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)
 npm warn install-scripts
 npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
 ```
+
+## Phase 6: Phase 6: Pilot readiness and write-up with every number linked to results (roadmap 8+9) (claude) 2026-12-14 23:35
+
+[hung: no activity for 40 minutes] d_in_background":0,"max_depth":0,"spawned_by_subagents":0,"completed":0,"failed":0,"killed":{"parent":0,"user":0,"system":0},"refused":{"depth_limit":0,"concurrency_limit":0,"budget":0},"by_type":{}},"safety_stops":0,"is_error":true,"num_turns":61,"subtype":"error_max_turns","errors":["Reached maximum number of turns (60)"],"type":"result","duration_ms":634103,"uuid":"f55c013f-4b50-46ea-bda8-e94204eb70bd","queued_turn_count":0,"result_index":0,"credential_expires_at":"2027-01-05T04:38:34.342Z"}
+
+
+## Phase 6: Phase 6: Pilot readiness and write-up with every number linked to results (roadmap 8+9) (claude) 2026-12-15 00:32
+
+[stopped: error_max_turns] 
+
+## Phase 6: Phase 6: Pilot readiness and write-up with every number linked to results (roadmap 8+9) (claude) 2026-12-15 02:25
+
+Phase 6 (roadmap 8 and 9) is finished and CI is green on the pushed head, c4163e9. The earlier attempt had already built nearly all of it but stopped before committing. I kept that work and changed only three things:
+
+- **Committed the uncommitted work:** README with the generated results tables, DESIGN.md, RESUME_NOTES.md, `scripts/check_p6.sh`, the phase 6 eval results and the updated history rows.
+- **Added the missing NEXT note to EXPLAIN.md:** the Kaggle stretch starts only after reading the competition's rules.
+- **Committed the fresh 390x844 screenshots** that `check_ui.py` regenerated.
+
+The CLAUDE.md priority (phases 0 and 1 first, with real results) was met on 2026-12-13. The baseline results files are committed and listed in `results/history.md`.
+
+`bash scripts/check_p6.sh` exited 0, and `make check` passed:
+- **`/klaus setup`:** the setup, doc-drift and number-check tests pass (19 passed).
+- **Fresh clone:** following only the docs, a new clone reached a working custom tool in 18 s against the 15-minute limit. The committed record in `results/fresh-clone-2026-12-14.json` is the earlier 21 s run.
+- **Numbers:** `check_numbers.py` confirms every metric in README.md and RESUME_NOTES.md links to a results file that holds it.
+- **Write-up:** RESUME_NOTES.md has 6 bullets, each naming a results file.
+- **Eval gate:** mock passes at 24.5% against the 25.0% baseline.
+
+DONE: Pilot setup and the write-up are done. There's a per-server workspace config with an owner-only `/klaus setup` (tested with a fake interaction), a custom-tool guide that a test runs from a fresh clone, and README tables generated from results JSON. Live gpt-4o-mini success went from 80.0% to 87.9% (86.7% on the baseline's own tasks) at $0.0895 for 116 runs, and tool-error rate fell from 29.5% to 22.5% (`results/baseline-live.json`, `results/2026-12-15-all-openai-phase6-after.json`). Mock success is 24.5% (`results/2026-12-14-mock-demo-phase6-after.json`). The queue load test ran 50/50 goals at 36.3 tool tasks/s with p95 1.28 s on 4 workers (`results/loadtest-2026-12-14.json`).
+
+RUN: `cd /workspace/projects/klaus && make check && bash scripts/check_p6.sh`, or `bash scripts/fresh_clone_test.sh` for the docs-only path.
+
+NEXT: Input tokens per task run went up, from 3175 to 7682, so RESUME_NOTES.md says the roadmap's "cut tokens" claim can't be made. Injection resistance was already 100% at baseline, so there's no gain to claim there. The Discord approval click test in a real server is still manual, and me06 still fails live. The Kaggle stretch can start now, after checking the competition rules. The fresh-clone test runs on this machine, with Python already installed and PyPI reachable, so it hasn't been tried on a bare VM.
+
+### Check `make check && bash scripts/check_p6.sh && python3 scripts/check_numbers.py && test -f DESIGN.md && test -f RESUME_NOTES.md && grep -q 'Phase 6' EXPLAIN.md && bash scripts/ci_green.sh`: PASS
+
+```
+0% (allowed drop 5 points): PASS
+== CI on pushed HEAD
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ c4163e9
+ci_green: run 49472476656 conclusion=success
+ci_green: run 49472468419 conclusion=success
+check_p6: all done-when items hold
+check_numbers: every metric in README.md, RESUME_NOTES.md links to a results file that holds it
+ci_green: waiting for CI on cursor/finish-klaus-web-69d7 @ c4163e9
+ci_green: run 49472476656 conclusion=success
+ci_green: run 49472468419 conclusion=success
+
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+```
