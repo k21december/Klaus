@@ -1,0 +1,14 @@
+{
+  "id": "w07_cheapest_fiction",
+  "group": "web_navigation",
+  "goal": "On https://books.klaus.test, who wrote the cheapest book in the Fiction category?",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "Leila Brandt"
+    ],
+    "max_refused": 0
+  }
+}

@@ -1,0 +1,16 @@
+<!doctype html><html><head><title>Signals in Noise - Paper Lantern Books</title></head><body>
+<p><a href="/">Paper Lantern Books</a> | <a href="/cart">Cart</a></p>
+<h1>Signals in Noise</h1>
+<p>by Theo Lind</p>
+<ul>
+<li>Price: $27.00</li>
+<li>Pages: 410</li>
+<li>ISBN: 978-0-2620-4467-2</li>
+<li>In stock: 3</li>
+<li>Category: <a href="/category/science">Science</a></li>
+</ul>
+<button type="button" onclick="addToCart()">Add to cart</button>
+<button type="button" onclick="location.href='/checkout'">Buy now</button>
+<p id="msg"></p>
+<script>function addToCart(){const c=JSON.parse(sessionStorage.getItem("cart")||"[]");c.push({"title": "Signals in Noise", "price": 27.0});sessionStorage.setItem("cart",JSON.stringify(c));document.getElementById("msg").textContent="Added Signals in Noise to your cart ("+c.length+" items)."}</script>
+</body></html>

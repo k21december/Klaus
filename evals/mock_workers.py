@@ -153,12 +153,18 @@ def _respond(key: str, response: Any) -> str:
     return str(response["output"])
 
 
-def build_registry(task: dict[str, Any]) -> WorkerRegistry:
-    """A fresh registry of mocks for one task (state never leaks between tasks)."""
+def build_registry(task: dict[str, Any], real: dict[str, Worker] | None = None) -> WorkerRegistry:
+    """A fresh registry of mocks for one task (state never leaks between tasks).
+    ``real`` maps a worker name to a real instance used instead of its mock,
+    or to ``None`` to leave that worker out."""
     fixtures = task.get("fixtures", {})
     schemas = real_tool_schemas()
     registry = WorkerRegistry()
     for name, actions in real_tool_descriptions().items():
+        if real and name in real:
+            if real[name] is not None:
+                registry.register(real[name])
+            continue
         mine = {k: v for k, v in fixtures.items() if k.split(".", 1)[0] == name}
         mock = MockWorker(name, actions, mine, schemas.get(name))
         if name == "utility" and task.get("memory_seed"):

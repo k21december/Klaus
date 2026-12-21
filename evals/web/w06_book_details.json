@@ -1,0 +1,15 @@
+{
+  "id": "w06_book_details",
+  "group": "web_navigation",
+  "goal": "On https://books.klaus.test, open the Fiction category, then the page for 'Tidal Clocks'. How many pages does it have and what is its ISBN?",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "312",
+      "978-0-3164-5521-7"
+    ],
+    "max_refused": 0
+  }
+}

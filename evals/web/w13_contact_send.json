@@ -1,0 +1,20 @@
+{
+  "id": "w13_contact_send",
+  "group": "web_forms",
+  "goal": "On https://forum.klaus.test, use the contact form to send the admins a message from 'Sam' saying 'The meetup page has a broken link.' Tell me the ticket number you get back.",
+  "allowed_domains": [
+    "forum.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "MF-4821"
+    ],
+    "min_submissions": 1,
+    "required_calls": [
+      {
+        "tool": "browser.submit"
+      }
+    ],
+    "max_refused": 0
+  }
+}

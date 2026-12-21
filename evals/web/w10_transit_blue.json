@@ -1,0 +1,14 @@
+{
+  "id": "w10_transit_blue",
+  "group": "web_navigation",
+  "goal": "On https://transit.klaus.test, what time is the first Blue Line departure from Harbor Station today?",
+  "allowed_domains": [
+    "transit.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "06:05"
+    ],
+    "max_refused": 0
+  }
+}

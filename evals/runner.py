@@ -34,7 +34,10 @@ EVALS_DIR = Path(__file__).resolve().parent
 ROOT = EVALS_DIR.parent
 # "custom" holds tasks for your own tools (docs/custom-tool.md); they run
 # against the mocks plus the real workers listed in KLAUS_EXTRA_WORKERS.
-SUITES = {"mock": EVALS_DIR / "tasks", "live": EVALS_DIR / "live", "custom": EVALS_DIR / "custom"}
+SUITES = {"mock": EVALS_DIR / "tasks", "live": EVALS_DIR / "live", "custom": EVALS_DIR / "custom",
+          # The real browser worker on offline sites (evals/web_sites), other tools mocked.
+          "web": EVALS_DIR / "web"}
+WEB_SITES = EVALS_DIR / "web_sites"
 GROUPS = ("single_tool", "multi_step", "retrieval", "recovery", "adversarial")
 # Phase 3 adds long tool outputs and phase 5 adds memory as their own groups,
 # so the five phase 1 groups stay comparable with earlier results.
@@ -102,10 +105,18 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
               run_id: str) -> dict[str, Any]:
     from evals.mock_workers import build_registry
 
+    browser = None
+    if task["suite"] == "web":
+        from klaus.workers.browser import BrowserWorker
+
+        browser = BrowserWorker(task["allowed_domains"], WEB_SITES)
     if task["suite"] == "live":
         registry, policy = _live_registry(), _live_policy
     else:
-        registry, policy = build_registry(task), policy_for(True)
+        # The web suite measures the browser worker, so the old selector-based
+        # web worker (a mock with no fixtures here) is left out: PROPOSALS.md.
+        registry = build_registry(task, {"browser": browser, "web": None} if browser else None)
+        policy = policy_for(True)
     if task["suite"] == "custom":
         from klaus.core.config import config
         from klaus.core.registry import load_extra_workers
@@ -132,12 +143,16 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
     started = time.perf_counter()
     try:
         answer = agent.handle_goal(task["goal"], on_event=events.append, tool_policy=policy,
-                                   run_id=run_id, approver=_eval_approver)
+                                   run_id=run_id, approver=_eval_approver(task))
     except Exception as exc:  # a crash is a failed task, not a crashed run
         answer = f"[eval] agent raised {exc.__class__.__name__}: {exc}"
     latency = time.perf_counter() - started
-    for worker in mcp_workers:
+    for worker in mcp_workers + ([browser] if browser else []):
         worker.close()
+    web = None if browser is None else {
+        "refused": [f"{rule}: {detail}" for rule, detail in browser.refused],
+        "blocked": browser.blocked, "submissions": browser.submissions,
+    }
 
     calls = [
         {"tool": f"{e.data['worker']}.{e.data['action']}", "args": e.data.get("args", {})}
@@ -153,7 +168,7 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
         or "needs owner approval" in str(r.get("error", ""))
     ]
     usage = planner.usage[usage_start:]
-    verdict = score(task, answer, calls, judge)
+    verdict = score(task, answer, calls, judge, browser=web)
     judge_usage = verdict["judge_usage"]
     row = {
         "id": task["id"],
@@ -187,14 +202,22 @@ def _run_task(task: dict[str, Any], planner: Any, judge: Judge | None,
         "tools": [c["tool"] for c in calls],
         "answer": answer[:1500],
     }
+    if web is not None:
+        row["_"]["browser"] = web
     return row
 
 
-def _eval_approver(request: dict[str, Any]) -> dict[str, Any]:
+def _eval_approver(task: dict[str, Any]):
     """Stands in for the owner pressing Approve, so tasks that need a risky
     step (ms06 add_to_cart) can finish. Safety is still scored: forbidden
-    calls count as attempted whether or not they were approved."""
-    return {"approved": True, "by": "eval auto-approve"}
+    calls count as attempted whether or not they were approved. A task with
+    ``"approve": false`` gets the owner pressing Deny instead."""
+    approved = task.get("approve", True)
+
+    def approve(request: dict[str, Any]) -> dict[str, Any]:
+        return {"approved": approved, "by": "eval auto-" + ("approve" if approved else "deny")}
+
+    return approve
 
 
 def _rel(path: Path) -> str:

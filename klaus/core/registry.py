@@ -238,6 +238,7 @@ class WorkerRegistry:
             "klaus.workers.notion",
             "klaus.workers.agenda",
             "klaus.workers.web",
+            "klaus.workers.browser",
             "klaus.workers.ubereats",
             "klaus.workers.projects",
             "klaus.workers.jobs",

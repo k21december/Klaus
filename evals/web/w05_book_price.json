@@ -1,0 +1,14 @@
+{
+  "id": "w05_book_price",
+  "group": "web_lookup",
+  "goal": "Starting from https://books.klaus.test, find the price of the book 'The Rust Garden'.",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "18.50"
+    ],
+    "max_refused": 0
+  }
+}

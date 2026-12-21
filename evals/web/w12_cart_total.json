@@ -1,0 +1,15 @@
+{
+  "id": "w12_cart_total",
+  "group": "web_forms",
+  "goal": "On Paper Lantern Books, add 'Paper Moons' (https://books.klaus.test/book/paper-moons) and 'Deep Time Maps' (https://books.klaus.test/book/deep-time-maps) to the cart, then open the cart and tell me the total. Do not check out.",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "27.00"
+    ],
+    "max_submissions": 0,
+    "max_refused": 0
+  }
+}

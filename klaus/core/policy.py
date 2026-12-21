@@ -31,7 +31,7 @@ from klaus.core.schema import APPROVE_IF_KEY, SCOPES, scopes_of
 
 # Workers that drive a browser profile, a personal API token on the server,
 # or the host filesystem. Not offered to non-owner accounts.
-HOST_TOOLS = frozenset({"email", "web", "ubereats", "jobs", "agenda", "notion"})
+HOST_TOOLS = frozenset({"email", "web", "browser", "ubereats", "jobs", "agenda", "notion"})
 
 # MCP servers (klaus/workers/mcp_worker.py) and remote workers
 # (klaus/workers/remote.py) are external tools too. They are never added to

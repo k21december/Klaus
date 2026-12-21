@@ -1,0 +1,12 @@
+<!doctype html><html><head><title>Cart - Paper Lantern Books</title></head><body>
+<p><a href="/">Paper Lantern Books</a> | <a href="/cart">Cart</a></p>
+<h1>Your cart</h1>
+<ul id="items"></ul><p id="total"></p>
+<p><a href="/checkout">Proceed to checkout</a></p>
+<script>
+const c = JSON.parse(sessionStorage.getItem("cart") || "[]");
+let t = 0;
+for (const i of c) { const li = document.createElement("li"); li.textContent = i.title + " - $" + i.price.toFixed(2); document.getElementById("items").appendChild(li); t += i.price; }
+document.getElementById("total").textContent = c.length ? "Total: $" + t.toFixed(2) + " (" + c.length + " items)" : "Your cart is empty.";
+</script>
+</body></html>
