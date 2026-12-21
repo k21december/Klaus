@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every metric in README.md and RESUME_NOTES.md must come from a committed results file.
+"""Every metric in README.md, RESUME_NOTES.md and RESUME_FACTS.md must come from a committed results file.
 
 For each line (a table row counts as one line) that holds a metric, the line
 must link at least one file under results/ that exists, and each metric's
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import render_results  # noqa: E402
 
-FILES = ("README.md", "RESUME_NOTES.md")
+FILES = ("README.md", "RESUME_NOTES.md", "RESUME_FACTS.md")
 LINK = re.compile(r"\]\(((?:\.\./)?results/[^)#\s]+)\)")
 # Removed before looking for metrics: the explicit allowlist of non-metric numbers.
 STRIP = [

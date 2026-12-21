@@ -20,5 +20,9 @@ jobs:
       # The queue tests start their own redis-server from this binary.
       - name: install redis-server
         run: sudo apt-get update -q && sudo apt-get install -y -q redis-server
+      # tests/test_browser.py drives real Chromium against the offline eval sites.
+      # Same Playwright version as requirements.txt, so the .venv finds this browser.
+      - name: install Playwright Chromium
+        run: pip install -q playwright==1.59.0 && python -m playwright install --with-deps chromium
       - name: make check
         run: make check

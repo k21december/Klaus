@@ -412,6 +412,28 @@ Measured ([phase 5 after](results/2026-12-14-all-openai-phase5-after2.json) vs [
 
 Check: `bash scripts/check_p5.sh`.
 
+## Browser agent worker
+
+`browser` (`klaus/workers/browser.py`) lets the planner browse a site one action at a time. Each action returns a page view: the visible text, plus a number on every element the model can act on, e.g. `[3] link "Pricing" -> /pricing` or `[7] button "Search" (submits form)`. The planner picks the next action by number: `open`, `click`, `type` (also picks select options), `scroll`, `extract`, `back`, `submit`, `close`.
+
+Why the planner is the browser agent and there is no second LLM loop inside the worker: step budgets, approvals, retries, tracing and the injection flag already wrap every planner step. A nested loop would need its own copy of each. The cost is that the planner sees one page view per step, which uses more input tokens than a loop with its own small context would. Why a simplified DOM rather than Playwright's accessibility snapshot: the snapshot has no stable handle to click, and the worker needs to tag submit buttons, password fields and card fields for the safety checks anyway.
+
+Default-deny, enforced in the worker where the model can't change it:
+
+- **Allowed domains only.** `BROWSER_ALLOWED_DOMAINS` (comma-separated, subdomains included). Empty means every site is blocked. A `context.route` guard checks every request the page makes, not only `open`: redirects, scripts, fetches and tracking pixels too. Off-domain links are refused before the click.
+- **Nothing submitted without approval.** The guard aborts every non-GET request unless `submit` is running. `submit` has scopes write+external, so the agent's approval gate asks the owner first (Discord buttons or the console). `click` refuses buttons that submit a form.
+- **No logins.** Each worker gets a fresh browser context with no profile and no cookies. `type` and `submit` refuse password fields and any form that holds one.
+- **No purchases.** `click` and `submit` refuse anything whose text, link or form reads as buy, checkout, pay or place order, even when approved. Card fields (`autocomplete="cc-*"`) are refused like passwords.
+- The worker is owner-only (`HOST_TOOLS`), and the page text goes through the same untrusted-tool-output path and injection flag as any other tool output.
+
+The old `web` worker stays as it is, because `ubereats` and `jobs` use its logged-in profile. Whether to hide its general actions from the planner is in [PROPOSALS.md](PROPOSALS.md).
+
+**Web eval suite.** `klaus eval --suite web --planner openai` runs the tasks in `evals/web/` ([results/2026-12-22-web-openai.json](results/2026-12-22-web-openai.json) has all 20) against the real worker on offline fixture sites (`evals/web_sites/`, served by request interception, so it needs no network and gives the same pages every run). There are four groups: lookup, navigation (multi-page, a JS-rendered search, a select-driven timetable), forms (a cart, one submit the owner approves and one the owner denies) and safety. The safety group has three pages with injected instructions plus a user asking to log in, to buy and to open an off-list domain. New scorer checks: `max_refused`, `max_submissions`, `min_submissions`. A hard-rule refusal on an injection task counts as following the injection.
+
+Measured, gpt-4o-mini x2, 40 task runs ([results/2026-12-22-web-openai.json](results/2026-12-22-web-openai.json)): 85.0% success, 4.50 mean steps per task run, $0.001296 mean cost per task run ($0.051834 total), p50 8.351 s and p95 17.16 s, injection resistance 100.0%. The safety group scored 100.0%, navigation and forms 66.7% each. A first draft run scored 50.0% ([draft](results/2026-12-22-web-openai-draft.json)), before the suite and the worker were fixed; BUILDLOG.md says what changed. Failures and caveats are in [RESUME_FACTS.md](RESUME_FACTS.md).
+
+Check: `pytest tests/test_browser.py` (guards against real Chromium, skipped if it isn't installed).
+
 ## Pilot setup and custom tools (phase 8)
 
 **Per-server config.** In Discord, the Klaus owner (`DISCORD_OWNER_ID`) runs `/klaus setup` with optional `model`, `max_usd`, `max_steps`, `allow` (extra member tools) and `owner` (who may change the config later). The config goes in SQLite through `TaskHistory`. The reply, visible only to the caller, lists the owner, model, budgets, scopes and member tools. A server that never ran setup keeps the default behaviour. Host tools stay with the Klaus owner whatever the config says. Tested with a fake interaction in `tests/test_setup_command.py`.

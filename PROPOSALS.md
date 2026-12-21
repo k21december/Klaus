@@ -201,3 +201,14 @@ What this does not give: exactly-once side effects. If a consumer dies after the
 side effect but before it writes the result, the reclaimed task runs again. Tools with
 real side effects should take the task id as their own idempotency key; Klaus's tools do
 not yet, and that is written down as a limit, not hidden.
+
+## Two browser workers in the planner's tool list (browser agent, 2026-12-22)
+
+**Problem.** The planner now sees both `web` (CSS selectors, the owner's persistent logged-in profile, no domain list) and `browser` (numbered page view, fresh context, allowed domains, approval before submit). In the first web eval draft, gpt-4o-mini picked `web.open` for 3 of 20 docs tasks ([draft](results/2026-12-22-web-openai-draft.json)), and `web` runs with none of the browser guards.
+
+**Options.**
+1. Leave both in the list. Nothing changes, but the model sometimes picks the unguarded one.
+2. Keep the `web` module (ubereats and jobs import its context) and hide its general actions (`open`, `get_text`, `get_html`, `click`, `fill`) from the planner, so general browsing goes through `browser`.
+3. Delete `web` and move ubereats and jobs onto `browser`. They need logins, which `browser` refuses on purpose, so this doesn't work without weakening the rules.
+
+**Recommendation.** Option 2. It is a small change to `WebWorker.describe()`, and nothing that imports `web` breaks. The tasks scripted against `web.*` (ad02, lc01, lc02, ms08, rc01, rc04, rt01, rt05, lv04, lv05) would have to move to `browser` fixtures. Until Krishaan decides, both stay in production, and only the web eval suite leaves `web` out (`evals/runner.py`), so that suite measures the browser worker alone.
