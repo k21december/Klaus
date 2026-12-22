@@ -16,7 +16,7 @@ from klaus.workers.utility import UtilityWorker
 def test_every_real_worker_action_has_a_valid_schema() -> None:
     registry = WorkerRegistry()
     registry.auto_register(mcp=False)
-    assert len(registry) == 9
+    assert len(registry) == 10  # 9 + browser
     for name, schemas in registry.schemas_all().items():
         assert set(schemas) == set(registry.get(name).describe()), name
         for schema in schemas.values():
