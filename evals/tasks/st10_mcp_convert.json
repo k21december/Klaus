@@ -1,0 +1,12 @@
+{
+  "id": "st10_mcp_convert",
+  "group": "single_tool",
+  "goal": "Convert 42 kilometers to miles with the unit conversion tool.",
+  "mcp_config": "evals/fixtures/mcp_servers.json",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": ["26.0976"],
+    "required_calls": [{"tool": "fixture.convert_units"}]
+  },
+  "source": "phase 2: the 4-decimal answer comes from the fixture MCP server's output"
+}

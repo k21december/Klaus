@@ -1,0 +1,61 @@
+services:
+  klaus:
+    build: .
+    ports:
+      - "${KLAUS_HTTP_PORT:-8000}:8000"
+    environment:
+      KLAUS_OWNER_EMAIL: ${KLAUS_OWNER_EMAIL:-krish@localhost}
+      KLAUS_OWNER_PASSWORD: ${KLAUS_OWNER_PASSWORD:?set KLAUS_OWNER_PASSWORD in .env}
+      PUBLIC_SIGNUPS: ${PUBLIC_SIGNUPS:-false}
+      KLAUS_PLANNER: ${KLAUS_PLANNER:-auto}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_OWNER_ID: ${DISCORD_OWNER_ID:-}
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      NOTION_DATABASE_ID: ${NOTION_DATABASE_ID:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      KLAUS_HOST: 0.0.0.0
+      # inprocess (default) or queue; queue mode also needs the klaus-worker service.
+      KLAUS_RUNTIME: ${KLAUS_RUNTIME:-inprocess}
+      KLAUS_REDIS_URL: redis://redis:6379/0
+    volumes:
+      - klaus-state:/app/state
+    # The slim image has no curl, so the probe uses Python's urllib.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); raise SystemExit(json.load(r)['status'] != 'ok')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      start_interval: 2s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+  # Task queue for KLAUS_RUNTIME=queue (Redis Streams). Not published to the host.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # Queue consumers: `docker compose --profile queue up` with KLAUS_RUNTIME=queue.
+  klaus-worker:
+    build: .
+    profiles: ["queue"]
+    entrypoint: ["klaus", "worker", "--queue", "--pool", "4"]
+    environment:
+      KLAUS_REDIS_URL: redis://redis:6379/0
+      KLAUS_TRACE_DIR: /app/state/traces
+    volumes:
+      - klaus-state:/app/state
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+volumes:
+  klaus-state:

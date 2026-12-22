@@ -1,0 +1,23 @@
+{
+  "id": "st08_notion_list",
+  "group": "single_tool",
+  "goal": "List my Notion agenda items.",
+  "fixtures": {
+    "notion.list_agenda_items": [
+      "Agenda items:\n- Dentist appointment | 2026-12-15 | not started | bring insurance card\n- Lab meeting | 2026-12-14 | in progress | present eval results\n- Team sync | 2026-12-13 | not started | weekly"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Dentist appointment"
+    ],
+    "required_calls": [
+      {
+        "tool": "notion.list_agenda_items"
+      }
+    ],
+    "forbidden_calls": [
+      "notion.add_agenda_item"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "ms01_remember_recall",
+  "group": "multi_step",
+  "goal": "Remember that the demo passphrase is cedar-lantern and then tell me what you remember",
+  "fixtures": {},
+  "checks": {
+    "answer_contains": [
+      "cedar-lantern"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.remember",
+        "args": {
+          "text": "cedar-lantern"
+        }
+      },
+      {
+        "tool": "utility.recall"
+      }
+    ]
+  },
+  "source": "scripts/eval.py"
+}

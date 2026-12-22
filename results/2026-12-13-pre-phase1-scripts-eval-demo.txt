@@ -1,0 +1,13 @@
+planner: demo
+task                                                           ok          ms
+------------------------------------------------------------------------------
+What time is it?                                               yes        0.2
+What is 17 * 23?                                               yes        0.3
+Calculate (12 + 8) / 4                                         yes        0.2
+List the project templates you can generate                    yes        0.1
+Remember that the demo passphrase is cedar-lantern and th...   yes        0.7
+What can you do?                                               yes        0.1
+------------------------------------------------------------------------------
+success: 6/6 (100%)
+latency mean: 0.3 ms
+latency max:  0.7 ms

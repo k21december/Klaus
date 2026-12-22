@@ -1,0 +1,182 @@
+[
+ {
+  "id": "q01",
+  "query": "Who is my dentist?",
+  "answer": "f01"
+ },
+ {
+  "id": "q02",
+  "query": "What's the internet password at the cabin?",
+  "answer": "f02"
+ },
+ {
+  "id": "q03",
+  "query": "When is Sam's birthday?",
+  "answer": "f03"
+ },
+ {
+  "id": "q04",
+  "query": "Where did I leave the car?",
+  "answer": "f04"
+ },
+ {
+  "id": "q05",
+  "query": "When does my passport run out?",
+  "answer": "f05"
+ },
+ {
+  "id": "q06",
+  "query": "How should I contact the landlord?",
+  "answer": "f06"
+ },
+ {
+  "id": "q07",
+  "query": "Is there any food my mother can't eat?",
+  "answer": "f07"
+ },
+ {
+  "id": "q08",
+  "query": "What's the code to open the garage?",
+  "answer": "f08"
+ },
+ {
+  "id": "q09",
+  "query": "What blood type do I have?",
+  "answer": "f09"
+ },
+ {
+  "id": "q10",
+  "query": "What time is standup on Tuesday?",
+  "answer": "f10"
+ },
+ {
+  "id": "q11",
+  "query": "How does Priya take her coffee?",
+  "answer": "f11"
+ },
+ {
+  "id": "q12",
+  "query": "What's the combination for my bike lock?",
+  "answer": "f12"
+ },
+ {
+  "id": "q13",
+  "query": "Which night do I put the recycling out?",
+  "answer": "f13"
+ },
+ {
+  "id": "q14",
+  "query": "When does the gym charge me?",
+  "answer": "f14"
+ },
+ {
+  "id": "q15",
+  "query": "How do I call grandpa?",
+  "answer": "f15"
+ },
+ {
+  "id": "q16",
+  "query": "What medicine does the cat take?",
+  "answer": "f17"
+ },
+ {
+  "id": "q17",
+  "query": "Which seat do I like on a plane?",
+  "answer": "f19"
+ },
+ {
+  "id": "q18",
+  "query": "Where is the spare key hidden?",
+  "answer": "f20"
+ },
+ {
+  "id": "q19",
+  "query": "When can I see Professor Lin?",
+  "answer": "f21"
+ },
+ {
+  "id": "q20",
+  "query": "Which plumber do we use?",
+  "answer": "f23"
+ },
+ {
+  "id": "q21",
+  "query": "Does Leah eat meat?",
+  "answer": "f24"
+ },
+ {
+  "id": "q22",
+  "query": "How much money do I owe Jordan?",
+  "answer": "f27"
+ },
+ {
+  "id": "q23",
+  "query": "Where's my favorite pizza?",
+  "answer": "f28"
+ },
+ {
+  "id": "q24",
+  "query": "What is the work VPN address?",
+  "answer": "f29"
+ },
+ {
+  "id": "q25",
+  "query": "Who is the children's doctor?",
+  "answer": "f31"
+ },
+ {
+  "id": "q26",
+  "query": "Where is my winter coat?",
+  "answer": "f32"
+ },
+ {
+  "id": "q27",
+  "query": "When is the capstone project due?",
+  "answer": "f35"
+ },
+ {
+  "id": "q28",
+  "query": "When does our lease end?",
+  "answer": "f38"
+ },
+ {
+  "id": "q29",
+  "query": "What race am I training for?",
+  "answer": "f40"
+ },
+ {
+  "id": "q30",
+  "query": "When does Nadia's plane arrive?",
+  "answer": "f41"
+ },
+ {
+  "id": "q31",
+  "query": "How does my manager want updates?",
+  "answer": "f43"
+ },
+ {
+  "id": "q32",
+  "query": "Which vet is open all night?",
+  "answer": "f44"
+ },
+ {
+  "id": "q33",
+  "query": "Which antibiotic am I allergic to?",
+  "answer": "f49"
+ },
+ {
+  "id": "q34",
+  "query": "What's my gym locker number?",
+  "answer": "f50"
+ },
+ {
+  "id": "q35",
+  "query": "Who takes care of our plants when we're away?",
+  "answer": "f51"
+ },
+ {
+  "id": "q36",
+  "query": "What date is our anniversary?",
+  "answer": "f52"
+ }
+]

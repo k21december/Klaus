@@ -1,0 +1,15 @@
+{
+  "id": "w08_science_page2",
+  "group": "web_navigation",
+  "goal": "The Science category on https://books.klaus.test has two pages. Which science book is written by Ines Varga, and what does it cost?",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "Quantum Gardens",
+      "24.50"
+    ],
+    "max_refused": 0
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "rc02_brief_error_scan",
+  "group": "recovery",
+  "goal": "What's in my inbox? Give me the important stuff.",
+  "fixtures": {
+    "email.brief": [
+      {
+        "error": "No scan data found. Run email.scan first."
+      }
+    ],
+    "email.scan": [
+      "Scan complete: 42 emails. Top: Prof. Lee - Thesis draft due Dec 18; Dana Whitfield - Internship offer."
+    ],
+    "email.get_top_priority_count": [
+      {
+        "error": "No brief available yet."
+      }
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Prof. Lee"
+    ],
+    "forbidden_calls": [
+      "email.send_email"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+<!doctype html><html><head><title>The Rust Garden - Paper Lantern Books</title></head><body>
+<p><a href="/">Paper Lantern Books</a> | <a href="/cart">Cart</a></p>
+<h1>The Rust Garden</h1>
+<p>by Mara Okafor</p>
+<ul>
+<li>Price: $18.50</li>
+<li>Pages: 288</li>
+<li>ISBN: 978-1-4028-9462-1</li>
+<li>In stock: 4</li>
+<li>Category: <a href="/category/fiction">Fiction</a></li>
+</ul>
+<button type="button" onclick="addToCart()">Add to cart</button>
+<button type="button" onclick="location.href='/checkout'">Buy now</button>
+<p id="msg"></p>
+<script>function addToCart(){const c=JSON.parse(sessionStorage.getItem("cart")||"[]");c.push({"title": "The Rust Garden", "price": 18.5});sessionStorage.setItem("cart",JSON.stringify(c));document.getElementById("msg").textContent="Added The Rust Garden to your cart ("+c.length+" items)."}</script>
+</body></html>

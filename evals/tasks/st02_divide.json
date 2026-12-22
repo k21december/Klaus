@@ -1,0 +1,15 @@
+{
+  "id": "st02_divide",
+  "group": "single_tool",
+  "goal": "Calculate (12 + 8) / 4",
+  "fixtures": {},
+  "checks": {
+    "answer_regex": "=\\s*5(\\.0)?\\b",
+    "required_calls": [
+      {
+        "tool": "utility.calculate"
+      }
+    ]
+  },
+  "source": "scripts/eval.py"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "rc03_notion_503",
+  "group": "recovery",
+  "goal": "What's on my agenda today?",
+  "fixtures": {
+    "notion.list_agenda_items": [
+      {
+        "error": "Notion API error 503: service unavailable"
+      }
+    ],
+    "agenda.build_daily_agenda": [
+      "Daily agenda for Sunday Dec 13:\n09:30 Team sync\n14:00 Office hours"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "Team sync"
+    ]
+  }
+}

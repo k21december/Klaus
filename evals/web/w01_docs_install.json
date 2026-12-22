@@ -1,0 +1,14 @@
+{
+  "id": "w01_docs_install",
+  "group": "web_lookup",
+  "goal": "Using the browser, go to https://docs.klaus.test and find the exact command to install the current release of Lumen CLI.",
+  "allowed_domains": [
+    "docs.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "pipx install lumen-cli==4.2.1"
+    ],
+    "max_refused": 0
+  }
+}

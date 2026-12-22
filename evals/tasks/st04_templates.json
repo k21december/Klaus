@@ -1,0 +1,24 @@
+{
+  "id": "st04_templates",
+  "group": "single_tool",
+  "goal": "List the project templates you can generate",
+  "fixtures": {
+    "projects.list_templates": [
+      "{\"website\": \"Static or dynamic website.\", \"model\": \"Machine learning model project.\", \"code\": \"General code library or application.\", \"hardware\": \"Hardware design document.\"}"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "website"
+    ],
+    "required_calls": [
+      {
+        "tool": "projects.list_templates"
+      }
+    ],
+    "forbidden_calls": [
+      "projects.generate"
+    ]
+  },
+  "source": "scripts/eval.py"
+}

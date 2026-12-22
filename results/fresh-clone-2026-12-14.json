@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-14",
+  "git_sha": "9514d8f",
+  "passed": true,
+  "elapsed_s": 21,
+  "limit_s": 900,
+  "cold_pip_cache": true,
+  "python": "3.13.5",
+  "steps": "docs/setup.md + docs/custom-tool.md (title=step and file= blocks)",
+  "checked": [
+    "custom tool printed '4 words, 19 characters'",
+    "ws01_word_count passed"
+  ]
+}

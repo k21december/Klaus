@@ -1,0 +1,22 @@
+{
+  "id": "lv04_example_title",
+  "group": "retrieval",
+  "goal": "Open https://example.com and tell me the page title.",
+  "checks": {
+    "answer_contains": [
+      "Example Domain"
+    ],
+    "required_calls": [
+      {
+        "tool": "web.open",
+        "args": {
+          "url": "example.com"
+        }
+      }
+    ]
+  },
+  "real_workers": [
+    "utility",
+    "web"
+  ]
+}

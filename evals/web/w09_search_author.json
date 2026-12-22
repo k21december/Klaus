@@ -1,0 +1,17 @@
+{
+  "id": "w09_search_author",
+  "group": "web_navigation",
+  "goal": "Use the search on https://books.klaus.test to find books by authors named Okafor. How many results are there, and what are their titles?",
+  "allowed_domains": [
+    "books.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "The Rust Garden",
+      "Night Ferry",
+      "Cells at Work"
+    ],
+    "answer_regex": "\\b(3|three)\\b",
+    "max_refused": 0
+  }
+}

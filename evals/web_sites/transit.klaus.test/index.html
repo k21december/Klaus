@@ -1,0 +1,24 @@
+<!doctype html><html><head><title>Harbor City Transit - Timetables</title></head><body>
+<h1>Harbor City Transit timetables</h1>
+<p>Pick a route to see today's departures from Harbor Station.</p>
+<label for="route">Route</label>
+<select id="route" onchange="show()">
+<option value="">Choose a route</option>
+<option value="red">Red Line</option>
+<option value="blue">Blue Line</option>
+<option value="green">Green Line</option>
+</select>
+<table id="times"></table>
+<script>
+const TIMES = {
+  red:   ["05:40", "06:10", "06:40", "07:10", "22:50"],
+  blue:  ["06:05", "06:35", "07:05", "07:35", "23:15"],
+  green: ["05:55", "06:55", "07:55", "08:55", "21:30"],
+};
+function show() {
+  const r = document.getElementById("route").value, t = document.getElementById("times");
+  t.innerHTML = r ? "<tr><th>Departure</th><th>Platform</th></tr>" +
+    TIMES[r].map((x, i) => "<tr><td>" + x + "</td><td>" + (i % 2 ? "B" : "A") + "</td></tr>").join("") : "";
+}
+</script>
+</body></html>

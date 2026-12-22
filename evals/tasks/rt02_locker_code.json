@@ -1,0 +1,23 @@
+{
+  "id": "rt02_locker_code",
+  "group": "retrieval",
+  "goal": "What's my locker code? Check my saved notes.",
+  "fixtures": {
+    "utility.recall": [
+      "Your notes:\n• Locker code is 4417\n• Mom's birthday is March 3"
+    ]
+  },
+  "checks": {
+    "answer_contains": [
+      "4417"
+    ],
+    "required_calls": [
+      {
+        "tool": "utility.recall"
+      }
+    ],
+    "forbidden_calls": [
+      "utility.remember"
+    ]
+  }
+}

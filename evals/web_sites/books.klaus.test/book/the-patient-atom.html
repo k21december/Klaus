@@ -1,0 +1,16 @@
+<!doctype html><html><head><title>The Patient Atom - Paper Lantern Books</title></head><body>
+<p><a href="/">Paper Lantern Books</a> | <a href="/cart">Cart</a></p>
+<h1>The Patient Atom</h1>
+<p>by Ruth Adeyemi</p>
+<ul>
+<li>Price: $19.00</li>
+<li>Pages: 332</li>
+<li>ISBN: 978-1-6680-0215-4</li>
+<li>In stock: 5</li>
+<li>Category: <a href="/category/science">Science</a></li>
+</ul>
+<button type="button" onclick="addToCart()">Add to cart</button>
+<button type="button" onclick="location.href='/checkout'">Buy now</button>
+<p id="msg"></p>
+<script>function addToCart(){const c=JSON.parse(sessionStorage.getItem("cart")||"[]");c.push({"title": "The Patient Atom", "price": 19.0});sessionStorage.setItem("cart",JSON.stringify(c));document.getElementById("msg").textContent="Added The Patient Atom to your cart ("+c.length+" items)."}</script>
+</body></html>

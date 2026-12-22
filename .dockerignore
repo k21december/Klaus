@@ -1,0 +1,16 @@
+.git
+.venv
+.pytest_cache
+.ruff_cache
+state
+data
+logs
+projects
+**/node_modules
+web/dist
+**/__pycache__
+*.pyc
+.env
+results
+.build
+BUILDLOG.md

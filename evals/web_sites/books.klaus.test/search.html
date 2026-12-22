@@ -1,0 +1,14 @@
+<!doctype html><html><head><title>Search - Paper Lantern Books</title></head><body>
+<p><a href="/">Paper Lantern Books</a> | <a href="/cart">Cart</a></p>
+<h1>Search results</h1>
+<p id="summary"></p><ul id="results"></ul>
+<script>
+const BOOKS = [{"slug": "the-rust-garden", "title": "The Rust Garden", "author": "Mara Okafor", "price": 18.5}, {"slug": "tidal-clocks", "title": "Tidal Clocks", "author": "Jun Hale", "price": 22.0}, {"slug": "paper-moons", "title": "Paper Moons", "author": "Leila Brandt", "price": 12.75}, {"slug": "night-ferry", "title": "Night Ferry", "author": "Mara Okafor", "price": 15.0}, {"slug": "signals-in-noise", "title": "Signals in Noise", "author": "Theo Lind", "price": 27.0}, {"slug": "the-patient-atom", "title": "The Patient Atom", "author": "Ruth Adeyemi", "price": 19.0}, {"slug": "cells-at-work", "title": "Cells at Work", "author": "Sam Okafor", "price": 16.5}, {"slug": "quantum-gardens", "title": "Quantum Gardens", "author": "Ines Varga", "price": 24.5}, {"slug": "deep-time-maps", "title": "Deep Time Maps", "author": "Pavel Ruiz", "price": 14.25}, {"slug": "salt-roads", "title": "Salt Roads", "author": "Ana Duarte", "price": 21.0}, {"slug": "the-clockmakers-guild", "title": "The Clockmakers' Guild", "author": "Hugo Brenner", "price": 17.8}];
+const q = (new URLSearchParams(location.search).get("q") || "").toLowerCase().trim();
+const hits = q ? BOOKS.filter(b => (b.title + " " + b.author).toLowerCase().includes(q)) : [];
+document.getElementById("summary").textContent = hits.length + " result(s) for \"" + q + "\"";
+for (const b of hits) { const li = document.createElement("li");
+  li.innerHTML = '<a href="/book/' + b.slug + '">' + b.title + '</a> by ' + b.author + ', $' + b.price.toFixed(2);
+  document.getElementById("results").appendChild(li); }
+</script>
+</body></html>

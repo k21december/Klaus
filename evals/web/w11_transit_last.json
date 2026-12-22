@@ -1,0 +1,15 @@
+{
+  "id": "w11_transit_last",
+  "group": "web_navigation",
+  "goal": "On https://transit.klaus.test, compare the last departure of the Red, Blue and Green lines. Which line has the earliest last departure, and at what time?",
+  "allowed_domains": [
+    "transit.klaus.test"
+  ],
+  "checks": {
+    "answer_contains": [
+      "Green",
+      "21:30"
+    ],
+    "max_refused": 0
+  }
+}
