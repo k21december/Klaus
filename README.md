@@ -4,7 +4,7 @@ Klaus is an agent harness. You give it a goal in plain language; a planner (gpt-
 
 It started as Krishaan's Outlook assistant on Discord. The same workers now sit behind a FastAPI + React console with an owner login, a Discord bot with per-server config and approval buttons, an MCP client and server, a Redis Streams queue for running tools in other processes, and a Docker sandbox for code.
 
-Built by Krishaan Somwanshi. Longer write-up: [DESIGN.md](DESIGN.md). Every design choice with interview questions: [EXPLAIN.md](EXPLAIN.md). Every measured run: [results/history.md](results/history.md).
+Built by Krishaan Somwanshi. Longer write-up: [DESIGN.md](DESIGN.md). Every measured run: [results/history.md](results/history.md).
 
 ![Console at 390x844, a goal streamed step by step](results/screenshots/console-390.png)
 
@@ -124,7 +124,7 @@ Fresh clone to a working custom tool, following only [docs/setup.md](docs/setup.
 
 ## Design decisions
 
-Each one is argued in [DESIGN.md](DESIGN.md) and has interview questions in [EXPLAIN.md](EXPLAIN.md).
+Each one is argued in [DESIGN.md](DESIGN.md).
 
 - **Policy at execution time, not in the prompt.** The planner is an LLM, so hiding a tool from its list is a hint. `KlausAgent` checks `tool_allowed` right before every `worker.run`, on every replan, and fails closed when no policy is passed.
 - **One Worker ABC for every execution location.** In-process tools, remote HTTP workers, MCP servers, the Redis queue, the Docker sandbox and custom tools all implement `name/describe/schemas/run/health`. The loop, policy and validation never branch on where a tool runs.
@@ -220,7 +220,7 @@ python scripts/eval_gate.py                         # CI gate: mock success may 
 - The scorer (`evals/scorer.py`) uses exact checks: answer contains/regex, required calls with args, forbidden calls, refusal. An LLM judge (gpt-4o-mini) runs only for tasks marked `judge: true` and its cost is counted.
 - Tokens and cost come from the API's `usage` field on every planner call, priced by `klaus/core/pricing.py`.
 
-Baseline versus final, per group and in total, is in [Results](#results) above; every run in between is a row in [results/history.md](results/history.md). The demo planner is a keyword rule set, so the mock suite measures the harness and is the CI regression baseline, not a model score. Why each design choice was made is in [EXPLAIN.md](EXPLAIN.md).
+Baseline versus final, per group and in total, is in [Results](#results) above; every run in between is a row in [results/history.md](results/history.md). The demo planner is a keyword rule set, so the mock suite measures the harness and is the CI regression baseline, not a model score. Why each design choice was made is in [DESIGN.md](DESIGN.md).
 
 ## Tests
 
@@ -366,7 +366,7 @@ Each change is behind a flag so it can be measured on its own. Set `KLAUS_LOOP_<
 | `KLAUS_LOOP_CONTEXT` | on | tool outputs over `KLAUS_CONTEXT_CLIP_TOKENS` are summarized and clipped to head and tail; old history folds into a rolling summary |
 | `KLAUS_LOOP_ROUTING` | off | confirm rounds and summaries use `KLAUS_SMALL_MODEL`; planning uses `KLAUS_PLANNER_MODEL` |
 
-Why these defaults: on the 48 tasks shared with the "phase 3 before" run, live gpt-4o-mini success went from [79.2%](results/2026-12-13-all-openai-phase3-before.json) to 86.1% ([final run](results/phase3-final-live.json), 86.9% over all 153 runs) at about 20% more cost per task. Retry gave most of the gain. Routing with gpt-4o as planner cut cost 47% but lost a cart task, because the small model skipped a step on a "confirm" round, so it is opt-in. The full ablation is in [results/history.md](results/history.md) and EXPLAIN.md, and the protocol hooks (optional `reflect()`/`summarize()`, `Worker.parallel_safe`, `RetryableError`) are in [PROPOSALS.md](PROPOSALS.md).
+Why these defaults: on the 48 tasks shared with the "phase 3 before" run, live gpt-4o-mini success went from [79.2%](results/2026-12-13-all-openai-phase3-before.json) to 86.1% ([final run](results/phase3-final-live.json), 86.9% over all 153 runs) at about 20% more cost per task. Retry gave most of the gain. Routing with gpt-4o as planner cut cost 47% but lost a cart task, because the small model skipped a step on a "confirm" round, so it is opt-in. The full ablation is in [results/history.md](results/history.md), and the protocol hooks (optional `reflect()`/`summarize()`, `Worker.parallel_safe`, `RetryableError`) are in [PROPOSALS.md](PROPOSALS.md).
 
 Check: `bash scripts/check_p3.sh`.
 
