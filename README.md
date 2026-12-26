@@ -4,6 +4,8 @@ Klaus is an agent harness. You give it a goal in plain language; a planner (gpt-
 
 It started as Krishaan's Outlook assistant on Discord. The same workers now sit behind a FastAPI + React console with an owner login, a Discord bot with per-server config and approval buttons, an MCP client and server, a Redis Streams queue for running tools in other processes, and a Docker sandbox for code.
 
+Built with Claude Code as a pair programmer; the architecture, evals and design decisions are mine: a planner that turns goals into typed tool calls, a default-deny policy checked at every step with owner approval for risky ones, one worker interface over in-process, Docker, HTTP, MCP and Redis Streams workers, and an eval suite that measures each change before and after it ships.
+
 Built by Krishaan Somwanshi. Longer write-up: [DESIGN.md](DESIGN.md). Every measured run: [results/history.md](results/history.md).
 
 ![Console at 390x844, a goal streamed step by step](results/screenshots/console-390.png)
