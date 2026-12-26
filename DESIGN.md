@@ -1,6 +1,6 @@
 # Klaus: engineering write-up
 
-This is the long version of the README. It follows the order the work was done in (roadmap phases 0-9) and says, for each subsystem, what problem it solves, what was chosen, what it costs and what was measured. Every number links the committed file it comes from; the full run log is [results/history.md](results/history.md), and per-phase interview notes are in [EXPLAIN.md](EXPLAIN.md).
+This is the long version of the README. It follows the order the work was done in (roadmap phases 0-9) and says, for each subsystem, what problem it solves, what was chosen, what it costs and what was measured. Every number links the committed file it comes from; the full run log is [results/history.md](results/history.md), and per-phase interview notes are in EXPLAIN.md (private notes).
 
 ## 1. Problem
 

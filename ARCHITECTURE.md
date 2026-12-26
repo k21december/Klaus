@@ -1,6 +1,6 @@
 # How Klaus works
 
-Final state after roadmap phases 0-9, read from the code on 2026-12-14 (branch `cursor/finish-klaus-web-69d7`). The 2026-12-13 audit version of this file is in git history (`git show c859346:ARCHITECTURE.md`). Why each piece looks the way it does is in [DESIGN.md](DESIGN.md) and [EXPLAIN.md](EXPLAIN.md).
+Final state after roadmap phases 0-9, read from the code on 2026-12-14 (branch `cursor/finish-klaus-web-69d7`). The 2026-12-13 audit version of this file is in git history (`git show c859346:ARCHITECTURE.md`). Why each piece looks the way it does is in [DESIGN.md](DESIGN.md) and EXPLAIN.md (private notes).
 
 ## Components
 
